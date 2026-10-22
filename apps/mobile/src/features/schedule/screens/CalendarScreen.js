@@ -49,8 +49,8 @@ export default function CalendarScreen() {
   const visible = kind === "all" ? dayItems : dayItems.filter((item) => item.kind === kind);
   const done = dayItems.filter((item) => item.checked).length;
 
-  // 메인에서 들어왔으므로 한 단계 뒤로가 곧 일정 메인이다.
-  const goBack = () => router.back();
+  // 일정 메인으로 돌아간다. 주소를 직접 열어 쌓인 화면이 없어도 같은 곳으로 간다.
+  const goBack = () => router.dismissTo("/(tabs)/schedule");
   const shift = (delta) => setSelected(collapsed ? addDays(selected, delta * 7) : shiftMonthKey(selected, delta));
 
   return (
