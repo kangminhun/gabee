@@ -48,7 +48,6 @@ export default function ListMode({ items, today, onToggleItem }) {
         <View style={styles.section}>
           <SectionHeader
             title="다가오는 것"
-            count={countOf(parts.upcoming)}
             collapsed={fold.upcoming}
             onToggle={() => toggleFold("upcoming")}
           />
