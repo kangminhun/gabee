@@ -1,13 +1,40 @@
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, date, datetime, time
 
-from sqlalchemy import DateTime, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    Time,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.shared.db import Base
 
+from .constants import KIND_APPOINTMENT
+
+
+def _uid() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
 
 class Event(Base):
-    """가족 공동 일정. status: pending(제안·확인 전) | confirmed(확정)."""
+    """일정. 사람마다 자기 줄(`user_id`)을 갖고, 공유하면 받는 사람의 복사본이 생긴다(`origin_id` 가 원본).
+
+    새 컬럼은 코드를 옮기는 동안 비어 있을 수 있어 nullable 이거나 기본값이 있다.
+    제거 예정: starts_at(→ start_date·start_time), note(→ memo), created_by(→ user_id), status.
+    삭제는 `deleted_at` 을 채우는 소프트 삭제다. source: manual | chat | photo | request.
+    """
 
     __tablename__ = "events"
 
@@ -17,8 +44,25 @@ class Event(Base):
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     note: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(16), default="confirmed")
-    source: Mapped[str] = mapped_column(String(16), default="manual")  # manual | chat | photo
+    source: Mapped[str] = mapped_column(String(16), default="manual")
     created_by: Mapped[str] = mapped_column(String(32))
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    kind: Mapped[int] = mapped_column(Integer, default=KIND_APPOINTMENT, server_default="1")
+    who_ids: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    place: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    # start_time 이나 end_time 이 비어 있으면 시간 없음, 종일은 00:00~23:59
+    start_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    end_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    memo: Mapped[str] = mapped_column(Text, default="", server_default="")
+    checked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    origin_id: Mapped[str | None] = mapped_column(
+        ForeignKey("events.id"), nullable=True, index=True
     )
+    suggestion_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    recip_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
