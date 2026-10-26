@@ -1,6 +1,6 @@
 """메인 에이전트가 쓰는 탭 에이전트 목록. 메인은 DB 를 직접 읽지 않고 여기 도구로 탭 담당 에이전트에게 묻는다.
 
-각 탭 에이전트의 코드는 그 기능 폴더(billing/agent.py, care/agent.py)에 있고, 여기는 이름·설명·호출만 모은다.
+각 탭 에이전트의 코드는 그 기능 폴더(billing/agent.py, care/agent.py, schedule/agent/ask.py)에 있고, 여기는 이름·설명·호출만 모은다.
 탭을 더 붙일 때는 `AGENTS` 에 한 줄을 더하면 된다."""
 
 from collections.abc import Callable
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.features.billing import agent as billing_agent
 from app.features.care import agent as care_agent
 from app.features.family_group.models import User
+from app.features.schedule.agent import ask as schedule_agent
 from app.shared.llm.agent import AgentReply, Post
 
 AskFn = Callable[[Session, str, User, str, Post | None], AgentReply]
@@ -17,6 +18,7 @@ AskFn = Callable[[Session, str, User, str, Post | None], AgentReply]
 AGENTS: dict[str, tuple[str, AskFn]] = {
     "ask_billing": (billing_agent.DESCRIPTION, billing_agent.ask),
     "ask_care": (care_agent.DESCRIPTION, care_agent.ask),
+    "ask_schedule": (schedule_agent.DESCRIPTION, schedule_agent.ask),
 }
 
 PROMPT_NOTE = (
@@ -25,7 +27,13 @@ PROMPT_NOTE = (
     "사람 이름이 있으면 포함). 돌려받은 답의 숫자와 사실은 바꾸지 말고 전하세요. 두 탭에 걸친 질문이면 둘 다 물어보세요. "
     "can_answer 가 false 면 답을 지어내지 말고 지금은 확인하지 못했다고 알려 주세요. "
     "등록·기록 요청도 같은 담당 에이전트에게 넘기세요. pending_confirmation 이 있으면 아직 실행된 것이 아니라 "
-    "사용자가 화면의 확인 버튼을 눌러야 반영된다고 알려 주세요."
+    "사용자가 화면의 확인 버튼을 눌러야 반영된다고 알려 주세요. "
+    "일정 조회·등록 요청은 ask_schedule 로 넘기세요. '내일 2시 일정 잡아줘', '내일 3시 엄마 생신이야'처럼 날짜나 시간과 함께 "
+    "할 일을 말하는 문장도 일정 등록이니 search_knowledge 를 먼저 쓰지 말고 바로 ask_schedule 로 넘기고, '내일' 같은 "
+    "날짜 말은 바꾸지 말고 그대로 담으세요. ask_schedule 이 정보가 더 필요하다며 질문을 돌려주면 그 질문을 사용자에게 "
+    "그대로 전하고, 사용자가 답하면 앞서 말한 날짜·시간·제목을 합쳐 하나의 완전한 문장으로 다시 넘기세요. "
+    "ask_schedule 이 등록했다고 답하기 전에는 등록했다고 말하지 마세요. 일정 수정·삭제와 가족에게 공유하는 등록은 이 대화에서 "
+    "실행되지 않으니 일정 화면에서 확인해 달라고 안내하세요."
 )
 
 
