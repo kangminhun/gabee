@@ -10,6 +10,9 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+# ai_assistant 기능 폴더의 app/features/ai_assistant/ingest/masking.py 에서 mask_text 함수 하나를 가져다 쓴다.
+# 외부 모델로 보내는 글(일정 제목·사용자 문장)에서 주민번호·전화·카드·이메일·계좌·라벨 있는 이름·주소를 가린다.
+# 이 함수의 위치나 이름을 바꾸면 여기도 고쳐야 한다.
 from app.features.ai_assistant.ingest.masking import mask_text
 from app.shared import ai_guard
 from app.shared.llm import client as llm
