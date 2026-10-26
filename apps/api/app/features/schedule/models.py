@@ -11,13 +11,14 @@ from sqlalchemy import (
     String,
     Text,
     Time,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.shared.db import Base
 
-from .constants import KIND_APPOINTMENT
+from .constants import KIND_APPOINTMENT, RECIPIENT_WAITING
 
 
 def _uid() -> str:
@@ -62,7 +63,46 @@ class Event(Base):
         ForeignKey("events.id"), nullable=True, index=True
     )
     suggestion_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    request_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
-    recip_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(
+        ForeignKey("events_requests.id"), nullable=True, index=True
+    )
+    recip_id: Mapped[str | None] = mapped_column(
+        ForeignKey("events_request_recipients.id"), nullable=True
+    )
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EventRequest(Base):
+    """부탁 본문. 부탁한 사람은 한 명이라 `user_id` 컬럼으로 둔다. 받는 사람은 `events_request_recipients`."""
+
+    __tablename__ = "events_requests"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uid)
+    group_id: Mapped[str] = mapped_column(ForeignKey("groups.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)  # 부탁한 사람
+    title: Mapped[str] = mapped_column(String(120))
+    place: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    memo: Mapped[str] = mapped_column(Text, default="", server_default="")
+    start_date: Mapped[date] = mapped_column(Date)
+    start_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    end_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EventRequestRecipient(Base):
+    """받는 사람별 답. 부탁한 사람은 본문(`events_requests.user_id`)에서 읽는다."""
+
+    __tablename__ = "events_request_recipients"
+    __table_args__ = (UniqueConstraint("request_id", "user_id", name="uq_events_recipients"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uid)
+    group_id: Mapped[str] = mapped_column(ForeignKey("groups.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)  # 받는 사람
+    request_id: Mapped[str] = mapped_column(ForeignKey("events_requests.id"), index=True)
+    status: Mapped[int] = mapped_column(
+        Integer, default=RECIPIENT_WAITING, server_default=str(RECIPIENT_WAITING)
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
