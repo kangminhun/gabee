@@ -7,6 +7,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.shared.db import Base
 
-from .constants import KIND_APPOINTMENT, RECIPIENT_WAITING
+from .constants import KIND_APPOINTMENT, RECIPIENT_WAITING, SUGGESTION_PENDING
 
 
 def _uid() -> str:
@@ -62,7 +63,9 @@ class Event(Base):
     origin_id: Mapped[str | None] = mapped_column(
         ForeignKey("events.id"), nullable=True, index=True
     )
-    suggestion_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    suggestion_id: Mapped[str | None] = mapped_column(
+        ForeignKey("events_suggestions.id"), nullable=True
+    )
     request_id: Mapped[str | None] = mapped_column(
         ForeignKey("events_requests.id"), nullable=True, index=True
     )
@@ -106,3 +109,25 @@ class EventRequestRecipient(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EventSuggestion(Base):
+    """미리 저장해 두는 추천. 사람마다 따로. 시간·메모는 없고 사용자가 등록 화면에서 입력한다."""
+
+    __tablename__ = "events_suggestions"
+    __table_args__ = (
+        Index("ix_events_suggestions_group_user_status", "group_id", "user_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uid)
+    group_id: Mapped[str] = mapped_column(ForeignKey("groups.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    title: Mapped[str] = mapped_column(String(120))
+    place: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    kind: Mapped[int] = mapped_column(Integer, default=KIND_APPOINTMENT, server_default="1")
+    start_date: Mapped[date] = mapped_column(Date)
+    status: Mapped[int] = mapped_column(
+        Integer, default=SUGGESTION_PENDING, server_default=str(SUGGESTION_PENDING)
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

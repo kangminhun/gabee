@@ -13,8 +13,9 @@ from ..constants import (
     KIND_APPOINTMENT,
     RECIPIENT_ACCEPTED,
     RECIPIENT_WAITING,
+    SUGGESTION_PENDING,
 )
-from ..models import Event, EventRequest, EventRequestRecipient
+from ..models import Event, EventRequest, EventRequestRecipient, EventSuggestion
 
 
 def _users(db):
@@ -105,3 +106,31 @@ def test_recipient_is_unique_per_request(client, family):
             )
         with pytest.raises(IntegrityError):
             db.flush()
+
+
+def test_suggestion_defaults_and_event_link(client, family):
+    _, _, group = family
+    with SessionLocal() as db:
+        user = _users(db)[0]
+        suggestion = EventSuggestion(
+            group_id=group["id"], user_id=user.id, title="치과", start_date=date(2026, 11, 5)
+        )
+        db.add(suggestion)
+        db.flush()
+        assert suggestion.status == SUGGESTION_PENDING
+        assert suggestion.kind == KIND_APPOINTMENT
+        assert suggestion.confirmed_at is None
+
+        db.add(
+            Event(
+                id="e3",
+                group_id=group["id"],
+                title=suggestion.title,
+                starts_at=datetime.now(UTC),
+                created_by=user.id,
+                user_id=user.id,
+                suggestion_id=suggestion.id,
+            )
+        )
+        db.commit()
+        assert db.get(Event, "e3").suggestion_id == suggestion.id
