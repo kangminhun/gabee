@@ -101,10 +101,8 @@ def test_search_returns_family_room_messages_tokenized_and_answer_is_restored(
     assert "010-1234-5678" not in result  # 전화번호는 모델로 가지 않는다
     assert "수진" not in result and "지민" not in result  # 이름은 토큰으로 바뀐다
     assert "병원" in result and '"from_me": true' in result
-    assert (
-        "수진이 병원에 가기로 했어요" in seen["answer"]["answer"]
-        or "수진" in seen["answer"]["answer"]
-    )
+    # 탭 에이전트의 답을 메인이 그대로 돌려준다(직통 응답): 토큰이 이름으로 복원돼 있다
+    assert "수진이 병원에 가기로 했어요" in reply["reply"]
     assert reply["source"] == "ai"
 
 
