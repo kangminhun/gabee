@@ -120,10 +120,10 @@ test("askAssistantInRoom: audience 를 room 으로 보내고, 방에 올린 답�
   const shared = await api.askAssistantInRoom("이번 달 지출", [{ role: "user", text: "안녕" }]);
   assert.equal(calls[0].url, "http://api.test/ai-assistant/chat");
   assert.deepEqual(calls[0].body, { message: "이번 달 지출", audience: "room", history: [{ role: "user", text: "안녕" }] });
-  assert.deepEqual(shared, { reply: "이번 달 지출은 22만원이에요", visibility: "room", reasons: [], postedMessageId: 41 });
+  assert.deepEqual(shared, { reply: "이번 달 지출은 22만원이에요", visibility: "room", reasons: [], postedMessageId: 41, confirmCards: [] });
   const personal = await api.askAssistantInRoom("용돈", [{ role: "assistant", text: "앞서", private: true }]);
   assert.deepEqual(calls[1].body.history, [{ role: "assistant", text: "앞서", private: true }]);
-  assert.deepEqual(personal, { reply: "잔액은 0원이에요", visibility: "private", reasons: ["자녀 용돈 장부"], postedMessageId: null });
+  assert.deepEqual(personal, { reply: "잔액은 0원이에요", visibility: "private", reasons: ["자녀 용돈 장부"], postedMessageId: null, confirmCards: [] });
 });
 
 test("askAssistantInRoom: 모르는 visibility 값은 개인용으로 보고(방에 올리지 않는 쪽), 앞 대화는 10개까지만 보낸다", async () => {

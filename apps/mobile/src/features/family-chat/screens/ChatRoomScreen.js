@@ -402,7 +402,7 @@ export default function ChatRoomScreen() {
                 </Text>
               </View>
             ) : item.message.localNote ? (
-              <AssistantNote note={item.message} onRetry={mention.ask} onDismiss={mention.dismiss} />
+              <AssistantNote note={item.message} onRetry={mention.ask} onDismiss={mention.dismiss} onResolveCard={mention.resolveCard} />
             ) : (
               <MessageBubble
                 message={item.message}

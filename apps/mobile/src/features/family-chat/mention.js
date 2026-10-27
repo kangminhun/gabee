@@ -57,9 +57,9 @@ export function privateNotice(reasons) {
 
 /**
  * 내 화면에만 보이는 가비 항목(답 기다림·개인용 답·안내·오류).
- * @param {{ id: string, state: "pending" | "private" | "info" | "error", text?: string, reasons?: string[], question?: string, createdAt?: string }} p
+ * @param {{ id: string, state: "pending" | "private" | "info" | "error", text?: string, reasons?: string[], question?: string, confirmCards?: object[], createdAt?: string }} p
  */
-export function makeNote({ id, state, text = "", reasons = [], question = "", createdAt = new Date().toISOString() }) {
+export function makeNote({ id, state, text = "", reasons = [], question = "", confirmCards = [], createdAt = new Date().toISOString() }) {
   return {
     id,
     localNote: true,
@@ -69,6 +69,7 @@ export function makeNote({ id, state, text = "", reasons = [], question = "", cr
     text,
     reasons,
     question,
+    confirmCards, // 확인 버튼이 필요한 일정 요청(가족 공유 등록·수정·삭제). 질문한 사람 화면에만 보인다
     created_at: createdAt,
   };
 }

@@ -12,7 +12,7 @@ const BUSY_HINT = "앞선 질문에 답하는 중이에요. 끝난 뒤에 다시
  * - 방에 올려도 되는 답(visibility=room)은 서버가 가비 이름으로 방에 저장한다. 앱은 다시 올리지 않고, 새 메시지 확인(3초)에 나타난다.
  * - 개인용(private) 답은 서버에 남지 않는다. 이 화면을 닫으면 사라진다(대화 이력 thread 도 함께).
  * - 앞 대화(thread)는 내가 @가비 로 나눈 최근 대화뿐이다. 오류가 난 질문은 이어 가지 않는다.
- * @returns {{ notes: object[], ask: (question: string) => Promise<void>, info: (text: string) => void, dismiss: (id: string) => void }}
+ * @returns {{ notes: object[], ask: (question: string) => Promise<void>, info: (text: string) => void, dismiss: (id: string) => void, resolveCard: (noteId: string, index: number, status: string, text: string) => void }}
  */
 export default function useMention() {
   const [notes, setNotes] = useState([]);
@@ -58,7 +58,7 @@ export default function useMention() {
         const at = Date.now();
         thread.current = pushThread(thread.current, { role: "user", text: q, at }, { role: "assistant", text: res.reply, at, private: res.visibility === "private" });
         if (res.visibility === "room") remove(id); // 서버가 방에 저장했다. 새 메시지 확인에서 가비 말풍선으로 나타난다
-        else replace(id, makeNote({ id, state: "private", text: res.reply, reasons: res.reasons, question: q }));
+        else replace(id, makeNote({ id, state: "private", text: res.reply, reasons: res.reasons, question: q, confirmCards: res.confirmCards }));
       } catch (e) {
         replace(id, makeNote({ id, state: "error", text: assistantErrorText(e), question: q }));
       } finally {
@@ -68,5 +68,12 @@ export default function useMention() {
     [add, info, remove, replace],
   );
 
-  return { notes, ask, info, dismiss };
+  /** 일정 확인 카드를 처리했거나 취소했을 때: 카드를 결과 한 줄로 바꾼다(이 화면에만 있는 항목이라 저장하지 않는다). */
+  const resolveCard = useCallback((noteId, index, status, text) => {
+    setNotes((prev) =>
+      prev.map((n) => (n.id === noteId ? { ...n, confirmCards: n.confirmCards.map((c, i) => (i === index ? { ...c, status, resultText: text } : c)) } : n)),
+    );
+  }, []);
+
+  return { notes, ask, info, dismiss, resolveCard };
 }

@@ -1,5 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 
+import ScheduleConfirmCard from "@/features/ai-assistant/components/ScheduleConfirmCard";
 import { colors, font, radius, spacing } from "@/theme";
 
 import { formatTime } from "../chatUtils";
@@ -14,11 +15,13 @@ const AVATAR = 36;
  * - private: 개인 정보가 있어서 방에 올리지 않은 답(이유 한 줄과 함께)
  * - info: 사용법 안내
  * - error: 답을 못 받음(다시 시도·닫기)
- * @param {{ note: object, onRetry?: (question: string) => void, onDismiss?: (id: string) => void }} props
+ * 일정 공유 등록·수정·삭제처럼 확인이 필요한 요청은 이 말풍선 안에 확인 카드로 나오고, 버튼을 눌러야 반영된다.
+ * @param {{ note: object, onRetry?: (question: string) => void, onDismiss?: (id: string) => void, onResolveCard?: (noteId: string, index: number, status: string, text: string) => void }} props
  */
-export default function AssistantNote({ note, onRetry, onDismiss }) {
+export default function AssistantNote({ note, onRetry, onDismiss, onResolveCard }) {
   const pending = note.state === "pending";
   const error = note.state === "error";
+  const cards = note.confirmCards ?? [];
   return (
     <View style={styles.row} accessibilityLabel={`${ASSISTANT_NAME}, 나에게만 보이는 답`}>
       <AssistantAvatar size={AVATAR} />
@@ -35,7 +38,10 @@ export default function AssistantNote({ note, onRetry, onDismiss }) {
               {note.text}
             </Text>
           )}
-          {note.state === "private" ? <Text style={styles.notice}>{privateNotice(note.reasons)}</Text> : null}
+          {note.state === "private" ? <Text style={styles.notice}>{cards.length > 0 ? "확인이 필요한 요청이라 나에게만 보여요. 버튼을 눌러야 반영돼요." : privateNotice(note.reasons)}</Text> : null}
+          {cards.map((card, i) => (
+            <ScheduleConfirmCard key={`confirm-${i}`} card={card} onResolve={(status, text) => onResolveCard?.(note.id, i, status, text)} />
+          ))}
           {error || note.state === "info" || note.state === "private" ? (
             <View style={styles.actions}>
               {error && note.question && onRetry ? (
