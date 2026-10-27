@@ -9,6 +9,7 @@ from app.shared.errors import bad_request
 from app.shared.llm.agent_chat import to_out as to_proposal_out
 
 from . import repository as repo
+from . import room_visibility
 from .knowledge import rag_chat
 from .models import Photo
 from .schemas import ChatOut, ChatSource
@@ -28,6 +29,7 @@ def chat(
     message: str,
     history: list[dict] | None = None,
     user: User | None = None,
+    audience: str = "me",
 ) -> ChatOut:
     """가족 그룹이 있으면 저장된 기록(knowledge)을 검색해서 근거로 답한다.
 
@@ -46,9 +48,17 @@ def chat(
         ChatSource(n=s["n"], title=s["title"], item_id=s["item_id"], source_path=s["source_path"])
         for s in r.sources
     ]
-    return ChatOut(
+    out = ChatOut(
         reply=r.answer, source=r.source, sources=sources, proposals=to_proposal_out(r.proposals)
     )
+    if audience == "room":
+        judged = room_visibility.judge(r.tool_calls, r.used_sensitive, bool(r.proposals))
+        if (
+            r.source != "ai"
+        ):  # AI 가 아닌 기본 안내·검색 결과는 어떤 기록이 섞였는지 알 수 없어 방에 올리지 않는다
+            judged.add("AI 가 답하지 못해 기록 검색 결과만 있어요")
+        out.visibility, out.private_reasons = judged.visibility, judged.reasons
+    return out
 
 
 def save_photo(

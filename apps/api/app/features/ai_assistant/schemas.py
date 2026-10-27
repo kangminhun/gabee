@@ -14,6 +14,8 @@ class ChatTurn(BaseModel):
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=10)  # 앞 대화(오래된 것부터)
+    # me: 나와 가비의 대화(기본). room: 가족 채팅방에서 @가비 로 부른 것 — 답을 방에 올려도 되는지 서버가 정해 visibility 로 알려 준다
+    audience: Literal["me", "room"] = "me"
 
 
 class ChatSource(BaseModel):
@@ -32,6 +34,9 @@ class ChatOut(BaseModel):
     proposals: list[
         ProposalOut
     ] = []  # 정산·돌봄 에이전트가 제안한 쓰기. 사용자가 확인해야 실행된다
+    # room: 가족 채팅방에 올려도 되는 답 | private: 질문한 사람에게만 보여 줄 답(audience=me 이면 항상 private)
+    visibility: Literal["room", "private"] = "private"
+    private_reasons: list[str] = []  # private 인 이유(audience=room 일 때만. 예: 자녀 용돈 장부)
 
 
 class FileOut(BaseModel):

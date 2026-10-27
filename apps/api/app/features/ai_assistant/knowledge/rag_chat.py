@@ -92,6 +92,8 @@ class AskResult:
     sources: list[dict] = field(default_factory=list)
     tool_calls: list[dict] = field(default_factory=list)
     proposals: list = field(default_factory=list)  # 사용자 확인을 기다리는 쓰기 제안
+    # 답에 쓰인(인용된) 근거 중 민감 기록이 있다(가족 채팅방에 올릴지 판단에 쓴다). 검색에 걸렸어도 답에 안 쓴 기록은 세지 않는다
+    used_sensitive: bool = False
 
 
 def _post(body: dict) -> dict:
@@ -138,6 +140,7 @@ def _source(result: dict, n: int) -> dict:
         "page": result.get("page"),
         "source_path": result.get("source_path"),
         "date": result.get("date"),
+        "sensitive": bool(result.get("sensitive")),
     }
 
 
@@ -256,6 +259,7 @@ def ask(
     ]
     if used:
         result.sources = used
+    result.used_sensitive = any(s.get("sensitive") for s in result.sources)
     _renumber(result)
     return result
 

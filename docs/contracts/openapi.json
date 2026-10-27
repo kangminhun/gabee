@@ -12423,6 +12423,15 @@
             "type": "array",
             "maxItems": 10,
             "title": "History"
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "me",
+              "room"
+            ],
+            "title": "Audience",
+            "default": "me"
           }
         },
         "type": "object",
@@ -12455,6 +12464,23 @@
             },
             "type": "array",
             "title": "Proposals",
+            "default": []
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "room",
+              "private"
+            ],
+            "title": "Visibility",
+            "default": "private"
+          },
+          "private_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Private Reasons",
             "default": []
           }
         },
