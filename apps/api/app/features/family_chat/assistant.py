@@ -44,11 +44,17 @@ def get_or_create_assistant(db: Session) -> User:
 
 
 _CITATION = re.compile(r"\s*\[\d+\]")
+_HEADING = re.compile(r"^[ 	]{0,3}#{1,6}[ 	]*", re.MULTILINE)
+
+
+def plain(text: str) -> str:
+    """방 메시지는 일반 글이라 개인 대화 화면이 그리는 마크다운 표시('## 제목', '**굵게**')를 글자 그대로 보이지 않게 뺀다. 목록의 '- '는 그대로 둔다."""
+    return _HEADING.sub("", text).replace("**", "")
 
 
 def clip(text: str) -> str:
-    """방에 올릴 글로 다듬는다: 출처 번호([1])는 개인 대화의 출처 칩과 이어지는 표시라 방 메시지에서는 뺀다. 길면 줄인다."""
-    text = _CITATION.sub("", text).strip()
+    """방에 올릴 글로 다듬는다: 출처 번호([1])는 개인 대화의 출처 칩과 이어지는 표시라 방 메시지에서는 뺀다. 마크다운 표시도 뺀다. 길면 줄인다."""
+    text = plain(_CITATION.sub("", text)).strip()
     return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1].rstrip() + "…"
 
 
