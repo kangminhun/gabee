@@ -227,3 +227,32 @@ def test_whole_family_words_are_spelled_out_as_share_targets(client, family):
             with_whole_family("수진에게 공유해서 일정 잡아줘", db, group["id"], me)
             == "수진에게 공유해서 일정 잡아줘"
         )
+
+
+@pytest.mark.parametrize("model_share_ids", [[], "one"])
+def test_whole_family_share_always_targets_everyone_even_if_the_model_picks_fewer(
+    client, family, monkeypatch, schedule_llm, model_share_ids
+):
+    from tests.helpers import join_family, signup
+
+    a, b, group = family
+    third = signup(client, "서연")
+    assert join_family(client, a, group["invite_code"], third).status_code == 200
+    enable_ai(group["id"])
+    monkeypatch.setattr(settings, "anthropic_api_key", "test-key")
+    ids = {
+        name: client.get("/family-group/me", headers=h).json()["id"]
+        for name, h in (("b", b), ("c", third))
+    }
+    picked = [ids["c"]] if model_share_ids == "one" else []
+    _main(monkeypatch, question="토요일 6시 엄마 생신 가족 모두에게 공유해서 일정 잡아줘")
+    schedule_llm.data = _register_data(
+        title="엄마 생신", date=_tomorrow(), start_time="18:00:00", kind=1, share_ids=picked
+    )
+    out = _ask(client, a)
+    card = out["confirm_cards"][0]
+    assert sorted(card["shared_with"]) == ["서연", "수진"]
+    assert _confirm(client, a, card).status_code == 200
+    for headers in (b, third):
+        titles = [e["title"] for e in client.get("/schedule/events", headers=headers).json()]
+        assert "엄마 생신" in titles

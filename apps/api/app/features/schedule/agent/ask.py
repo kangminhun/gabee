@@ -46,10 +46,14 @@ WHOLE_FAMILY = re.compile(
 )
 
 
+def wants_whole_family(text: str) -> bool:
+    return "공유" in text and bool(WHOLE_FAMILY.search(text))
+
+
 def with_whole_family(text: str, db: Session, group_id: str, user_id: str) -> str:
     """'가족 모두에게 공유해서'처럼 가족 전체를 말하면 공유 대상 이름을 질문 뒤에 밝혀 넘긴다. 모델이 일부만 고르는 일을 막는다.
     말한 사람(나)은 뺀다(코드가 어차피 자기 자신에게는 공유하지 않는다)."""
-    if "공유" not in text or not WHOLE_FAMILY.search(text):
+    if not wants_whole_family(text):
         return text
     others = [m.label for m in members_mod.load(db, group_id) if m.id != user_id]
     return f"{text} (공유 대상: {', '.join(others)})" if others else text
@@ -125,4 +129,6 @@ def ask(
     """`post`·`history`·`guarded` 는 정산·돌봄 에이전트와 호출 모양을 맞추는 자리다(일정 에이전트는 쓰지 않는다)."""
     text = with_whole_family(question.strip(), db, group_id, user.id)
     request = AgentRequest(text=text[:2000], channel="personal")
-    return _reply(handler.handle(db, user.id, group_id, request))
+    return _reply(
+        handler.handle(db, user.id, group_id, request, share_all=wants_whole_family(question))
+    )
