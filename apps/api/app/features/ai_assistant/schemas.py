@@ -9,6 +9,8 @@ from app.shared.llm.schemas import ProposalOut
 class ChatTurn(BaseModel):
     role: Literal["user", "assistant"]
     text: str = Field(max_length=4000)
+    # 가비의 답이 개인용(private)이라 질문한 사람에게만 보였던 턴. 방에서 부른 요청의 앞 대화에 이런 턴이 있으면 이번 답도 방에 올리지 않는다
+    private: bool = False
 
 
 class ChatIn(BaseModel):
@@ -37,6 +39,9 @@ class ChatOut(BaseModel):
     # room: 가족 채팅방에 올려도 되는 답 | private: 질문한 사람에게만 보여 줄 답(audience=me 이면 항상 private)
     visibility: Literal["room", "private"] = "private"
     private_reasons: list[str] = []  # private 인 이유(audience=room 일 때만. 예: 자녀 용돈 장부)
+    posted_message_id: int | None = (
+        None  # visibility=room 이라 가비 이름으로 가족 전체방에 올린 메시지 id(없으면 올리지 않음)
+    )
 
 
 class FileOut(BaseModel):

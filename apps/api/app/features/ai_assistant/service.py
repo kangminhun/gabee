@@ -3,6 +3,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from app.features.family_chat import assistant as family_assistant
 from app.features.family_group.models import User
 from app.shared.config import settings
 from app.shared.errors import bad_request
@@ -57,7 +58,13 @@ def chat(
             r.source != "ai"
         ):  # AI 가 아닌 기본 안내·검색 결과는 어떤 기록이 섞였는지 알 수 없어 방에 올리지 않는다
             judged.add("AI 가 답하지 못해 기록 검색 결과만 있어요")
+        if any(turn.get("private") for turn in history or []):
+            # 앞서 질문한 사람에게만 보였던 개인용 답이 맥락에 있으면, 도구를 안 쓴 짧은 후속 답에도 그 내용이 섞일 수 있다
+            judged.add("앞서 개인 정보가 있는 답이 있었어요")
         out.visibility, out.private_reasons = judged.visibility, judged.reasons
+        if out.visibility == room_visibility.ROOM and out.reply.strip():
+            # 방에 올려도 되는 답은 서버가 직접 가비 이름으로 저장한다(앱이 아무 글이나 가비 이름으로 올리는 입구는 없다)
+            out.posted_message_id = family_assistant.post_as_assistant(db, group_id, out.reply).id
     return out
 
 

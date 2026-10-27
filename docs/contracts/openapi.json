@@ -12482,6 +12482,17 @@
             "type": "array",
             "title": "Private Reasons",
             "default": []
+          },
+          "posted_message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted Message Id"
           }
         },
         "type": "object",
@@ -12546,6 +12557,11 @@
             "type": "string",
             "maxLength": 4000,
             "title": "Text"
+          },
+          "private": {
+            "type": "boolean",
+            "title": "Private",
+            "default": false
           }
         },
         "type": "object",
@@ -15580,6 +15596,11 @@
                 "type": "null"
               }
             ]
+          },
+          "is_assistant": {
+            "type": "boolean",
+            "title": "Is Assistant",
+            "default": false
           }
         },
         "type": "object",
