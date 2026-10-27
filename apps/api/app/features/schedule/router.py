@@ -4,8 +4,8 @@ from sqlalchemy.orm import Session
 from app.shared.auth import current_group_id, current_user
 from app.shared.db import get_db
 
-from . import requests as request_service
 from . import service
+from . import together as request_service
 from .agent.router import router as agent_router
 from .models import Event, EventTopic
 from .schemas import (
