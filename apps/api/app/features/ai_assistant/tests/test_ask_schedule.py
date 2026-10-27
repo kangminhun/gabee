@@ -182,15 +182,15 @@ def test_schedule_tool_is_listed_for_main_agent():
     assert "ask_schedule" in names and agents.is_agent_tool("ask_schedule")
 
 
-def test_main_does_not_get_schedule_tool_without_ai_consent(client, family, monkeypatch):
+def test_chat_without_ai_consent_is_refused_before_any_model_call(client, family, monkeypatch):
     a, _, _ = family  # 가족 AI 동의를 켜지 않았다
-    seen = []
+    calls = []
 
     def fake_post(body):
-        seen.append([t["name"] for t in body.get("tools", [])])
+        calls.append(body)
         return _text("안녕하세요")
 
     monkeypatch.setattr(settings, "anthropic_api_key", "test-key")
     monkeypatch.setattr(rag_chat, "_post", fake_post)
-    _chat(client, a, "내일 3시 엄마 생신이야")
-    assert all("ask_schedule" not in names for names in seen)
+    r = client.post("/ai-assistant/chat", json={"message": "내일 3시 엄마 생신이야"}, headers=a)
+    assert r.status_code == 403 and calls == []  # 모델도, 일정 에이전트도 불리지 않는다
