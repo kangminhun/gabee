@@ -13,7 +13,7 @@ from . import repository as repo
 from . import room_visibility
 from .knowledge import rag_chat
 from .models import Photo
-from .schemas import ChatOut, ChatSource
+from .schemas import ChatOut, ChatSource, ConfirmCardOut
 
 NO_GROUP_REPLY = (
     "가족 그룹에 먼저 참여하면 가비가 가족의 기록을 바탕으로 도와드릴 수 있어요. "
@@ -50,10 +50,16 @@ def chat(
         for s in r.sources
     ]
     out = ChatOut(
-        reply=r.answer, source=r.source, sources=sources, proposals=to_proposal_out(r.proposals)
+        reply=r.answer,
+        source=r.source,
+        sources=sources,
+        proposals=to_proposal_out(r.proposals),
+        confirm_cards=[ConfirmCardOut(**c) for c in r.confirmations],
     )
     if audience == "room":
-        judged = room_visibility.judge(r.tool_calls, r.used_sensitive, bool(r.proposals))
+        judged = room_visibility.judge(
+            r.tool_calls, r.used_sensitive, bool(r.proposals) or bool(r.confirmations)
+        )
         if (
             r.source != "ai"
         ):  # AI 가 아닌 기본 안내·검색 결과는 어떤 기록이 섞였는지 알 수 없어 방에 올리지 않는다
