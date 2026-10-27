@@ -133,6 +133,15 @@ def test_citation_numbers_are_removed_from_the_room_message():
     )
 
 
+def test_markdown_marks_are_removed_from_the_room_message():
+    text = "## 이번 달 지출\n\n총액은 **205,000원**이에요.\n\n- 식비: 160,000원\n- 교통: 45,000원"
+    assert (
+        assistant.clip(text)
+        == "이번 달 지출\n\n총액은 205,000원이에요.\n\n- 식비: 160,000원\n- 교통: 45,000원"
+    )
+    assert assistant.clip("가격은 #1 입니다") == "가격은 #1 입니다"  # 줄 맨 앞이 아닌 # 는 그대로
+
+
 def test_long_answer_is_clipped_to_the_message_limit():
     assert assistant.clip("가" * 3000).endswith("…") and len(assistant.clip("가" * 3000)) == 2000
     assert assistant.clip("  짧은 글  ") == "짧은 글"
