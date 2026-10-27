@@ -173,3 +173,29 @@ def test_analysis_with_too_few_messages_is_reported_as_tool_error(client, family
     seen = _fake(monkeypatch, "analyze_recent_chat", {})
     _chat(client, a)
     assert "error" in json.loads(seen["sub_result"])
+
+
+def test_particles_after_restored_names_follow_batchim():
+    from app.features.family_chat.agent import fix_particles
+
+    names = ["수진", "지아", "지민"]
+    assert fix_particles("수진가 병원에 가요", names) == "수진이 병원에 가요"
+    assert fix_particles("지아은 학교에 가요", names) == "지아는 학교에 가요"
+    assert (
+        fix_particles("지민를 만났고 수진와 지아을 봤어요", names)
+        == "지민을 만났고 수진과 지아를 봤어요"
+    )
+    assert fix_particles("지민랑 지아이랑 수진이 갔어요", names) == "지민이랑 지아랑 수진이 갔어요"
+    # 이미 맞는 표현과 이름이 아닌 글은 그대로 둔다
+    assert (
+        fix_particles("수진이 지민은 지아가 가요. 가격은 그대로", names)
+        == "수진이 지민은 지아가 가요. 가격은 그대로"
+    )
+
+
+def test_message_times_are_shown_in_service_timezone(monkeypatch):
+    from app.features.family_chat.agent import _local_time
+
+    monkeypatch.setattr(settings, "ai_day_utc_offset_hours", 9)
+    assert _local_time("2026-10-27T03:55:00") == "2026-10-27 12:55"
+    assert _local_time("2026-10-27T23:30:00+00:00") == "2026-10-28 08:30"
