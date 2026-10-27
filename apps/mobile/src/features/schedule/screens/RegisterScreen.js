@@ -14,12 +14,10 @@ import TimeSheet from "../components/TimeSheet";
 import { KIND, KIND_LABEL } from "../constants";
 import { ME_ID, members, topics } from "../mock";
 import { addItem, updateItem, useScheduleItem } from "../store";
+import { markUsed } from "../suggestions_store";
 import { formatDateWithYear, formatTimeConfirmed } from "../utils/date";
 
 const KIND_OPTIONS = [KIND.appointment, KIND.todo].map((key) => ({ key, label: KIND_LABEL[key] }));
-const OTHERS = members.filter((m) => m.id !== ME_ID);
-const SHAREABLE = OTHERS.filter((m) => m.hasAccount);
-
 const toggle = (list, id) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
 /**
@@ -37,7 +35,7 @@ export default function RegisterScreen() {
   const [topicId, setTopicId] = useState(editing?.topicId ?? null);
   const [sharedWith, setSharedWith] = useState(editing?.sharedWith ?? []);
   const [date, setDate] = useState(editing?.date ?? (/^\d{4}-\d{2}-\d{2}$/.test(params.date ?? "") ? params.date : ""));
-  const [place, setPlace] = useState(editing?.place ?? "");
+  const [place, setPlace] = useState(editing?.place ?? (typeof params.place === "string" ? params.place : ""));
   const [memo, setMemo] = useState(editing?.memo ?? "");
   const [time, setTime] = useState(
     editing
@@ -48,6 +46,9 @@ export default function RegisterScreen() {
   const [timeOpen, setTimeOpen] = useState(false);
   const [triedSave, setTriedSave] = useState(false);
 
+  // 서버에서 가족을 읽은 뒤에 바뀌므로 화면을 그릴 때마다 계산한다.
+  const OTHERS = members.filter((m) => m.id !== ME_ID);
+  const SHAREABLE = OTHERS.filter((m) => m.hasAccount);
   const valid = title.trim() !== "" && date !== "";
   const allShared = SHAREABLE.length > 0 && SHAREABLE.every((m) => sharedWith.includes(m.id));
 
@@ -67,10 +68,15 @@ export default function RegisterScreen() {
       memo: memo.trim(),
       whoIds,
       topicId,
-      sharedWith,
     };
+    // 공유는 등록할 때만 정한다(수정에서는 바꿀 수 없다).
     if (editing) updateItem(editing.id, fields);
-    else addItem({ ...fields, createdBy: ME_ID });
+    else {
+      // 서버 추천에서 열린 등록이면 제안 id 를 같이 보내 서버가 제안을 확정하게 하고, 홈의 추천 목록에서도 뺀다.
+      const suggestionId = typeof params.suggestionId === "string" && params.suggestionId ? params.suggestionId : undefined;
+      addItem({ ...fields, sharedWith, createdBy: ME_ID, ...(suggestionId ? { suggestionId } : {}) });
+      if (suggestionId) markUsed(suggestionId);
+    }
     leave();
   };
 
@@ -117,14 +123,16 @@ export default function RegisterScreen() {
                 <FilterChip label="+ 주제" muted />
               </View>
             </FormField>
-            <FormField label="공유" hint="선택 안 하면 나만 봐요">
-              <View style={styles.chips}>
-                <FilterChip label="모두" selected={allShared} onPress={() => setSharedWith(allShared ? [] : SHAREABLE.map((m) => m.id))} />
-                {SHAREABLE.map((m) => (
-                  <FilterChip key={m.id} label={m.name} selected={sharedWith.includes(m.id)} onPress={() => setSharedWith(toggle(sharedWith, m.id))} />
-                ))}
-              </View>
-            </FormField>
+            {editing ? null : (
+              <FormField label="공유" hint="선택 안 하면 나만 봐요">
+                <View style={styles.chips}>
+                  <FilterChip label="모두" selected={allShared} onPress={() => setSharedWith(allShared ? [] : SHAREABLE.map((m) => m.id))} />
+                  {SHAREABLE.map((m) => (
+                    <FilterChip key={m.id} label={m.name} selected={sharedWith.includes(m.id)} onPress={() => setSharedWith(toggle(sharedWith, m.id))} />
+                  ))}
+                </View>
+              </FormField>
+            )}
           </View>
 
           <View style={styles.group}>

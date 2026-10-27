@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 from app.shared.db import SessionLocal
-from tests.helpers import signup
+from tests.helpers import join_family, signup
 
 from ..models import Event
 
@@ -298,3 +298,169 @@ def test_update_of_deleted_event_is_not_found(client, family):
     e = _new(client, a)
     client.delete(f"/schedule/events/{e['id']}", headers=a)
     assert _patch(client, a, e["id"], title="되살리기").status_code == 404
+
+
+def test_set_checked_marks_only_my_row(client, family):
+    a, b, _ = family
+    original = _new(client, a, share_with=[_me(client, b)])
+    assert original["checked"] is False
+    r = client.put(f"/schedule/events/{original['id']}/checked", json={"checked": True}, headers=a)
+    assert r.status_code == 200 and r.json()["checked"] is True
+    assert r.json()["edited_at"] is None  # 일정을 고친 것이 아니다
+    again = client.put(
+        f"/schedule/events/{original['id']}/checked", json={"checked": True}, headers=a
+    )
+    assert again.json()["checked"] is True  # 같은 값을 다시 보내도 그대로
+    copy = client.get("/schedule/events", headers=b).json()[0]
+    assert copy["checked"] is False  # 체크는 각자 자기 줄에서 한다
+    done = client.put(f"/schedule/events/{copy['id']}/checked", json={"checked": True}, headers=b)
+    assert done.json()["checked"] is True
+    off = client.put(
+        f"/schedule/events/{original['id']}/checked", json={"checked": False}, headers=a
+    )
+    assert off.json()["checked"] is False
+    assert client.get("/schedule/events", headers=b).json()[0]["checked"] is True
+
+
+def test_set_checked_rejects_unknown_or_others_rows(client, family):
+    a, b, _ = family
+    e = _new(client, a)
+    assert (
+        client.put(
+            f"/schedule/events/{e['id']}/checked", json={"checked": True}, headers=b
+        ).status_code
+        == 404
+    )
+    assert (
+        client.put("/schedule/events/nope/checked", json={"checked": True}, headers=a).status_code
+        == 404
+    )
+    assert client.put(f"/schedule/events/{e['id']}/checked", json={}, headers=a).status_code == 422
+    client.delete(f"/schedule/events/{e['id']}", headers=a)
+    assert (
+        client.put(
+            f"/schedule/events/{e['id']}/checked", json={"checked": True}, headers=a
+        ).status_code
+        == 404
+    )
+
+
+def _topics(client, headers) -> list[dict]:
+    return client.get("/schedule/topics", headers=headers).json()
+
+
+def _add_topic(client, headers, name, color="rose"):
+    return client.post("/schedule/topics", json={"name": name, "color": color}, headers=headers)
+
+
+def test_topics_start_with_default_and_are_mine(client, family):
+    a, b, _ = family
+    assert [(t["name"], t["color"]) for t in _topics(client, a)] == [("경조사", "rose")]
+    r = _add_topic(client, a, " 병원 ", "amber")
+    assert r.status_code == 201 and r.json()["name"] == "병원"
+    assert [t["name"] for t in _topics(client, a)] == ["경조사", "병원"]
+    assert [t["name"] for t in _topics(client, b)] == ["경조사"]  # 사람마다 따로
+
+
+def test_topic_rejects_duplicate_blank_and_unknown_color(client, family):
+    a, _, _ = family
+    assert _add_topic(client, a, "병원").status_code == 201
+    dup = _add_topic(client, a, "병원", "amber")
+    assert dup.status_code == 409 and dup.json()["code"] == "topic_exists"
+    assert _add_topic(client, a, "  ").status_code == 422
+    assert _add_topic(client, a, "x", "blue").status_code == 422
+
+
+def test_event_takes_my_topic_and_patch_can_change_and_clear_it(client, family):
+    a, b, _ = family
+    topic = _topics(client, a)[0]
+    ev = _new(client, a, topic_id=topic["id"])
+    assert ev["topic_id"] == topic["id"]
+    other = _add_topic(client, a, "병원", "amber").json()
+    assert _patch(client, a, ev["id"], topic_id=other["id"]).json()["topic_id"] == other["id"]
+    assert _patch(client, a, ev["id"], title="새 제목").json()["topic_id"] == other["id"]
+    assert _patch(client, a, ev["id"], topic_id=None).json()["topic_id"] is None
+
+    b_topic = _topics(client, b)[0]
+    bad = client.post(
+        "/schedule/events",
+        json={"title": "x", "start_date": "2030-01-05", "topic_id": b_topic["id"]},
+        headers=a,
+    )
+    assert bad.status_code == 400 and bad.json()["code"] == "invalid_topic"
+    assert _patch(client, a, ev["id"], topic_id="nope").status_code == 400
+
+
+def test_share_copy_has_no_topic(client, family):
+    a, b, _ = family
+    topic = _topics(client, a)[0]
+    _new(client, a, topic_id=topic["id"], share_with=[_me(client, b)])
+    [mine] = client.get("/schedule/events", headers=a).json()
+    [copy] = client.get("/schedule/events", headers=b).json()
+    assert mine["topic_id"] == topic["id"]
+    assert copy["topic_id"] is None
+
+
+def test_deleting_topic_keeps_events_and_does_not_recreate_default(client, family):
+    a, b, _ = family
+    topic = _topics(client, a)[0]
+    ev = _new(client, a, topic_id=topic["id"])
+    assert client.delete(f"/schedule/topics/{topic['id']}", headers=a).status_code == 204
+    assert _topics(client, a) == []  # 지운 기본 주제는 다시 생기지 않는다
+    [got] = client.get("/schedule/events", headers=a).json()
+    assert got["id"] == ev["id"] and got["topic_id"] is None
+    assert _patch(client, a, ev["id"], topic_id=topic["id"]).status_code == 400
+    assert client.delete(f"/schedule/topics/{topic['id']}", headers=a).status_code == 404
+    b_topic = _topics(client, b)[0]
+    assert client.delete(f"/schedule/topics/{b_topic['id']}", headers=a).status_code == 404
+
+
+def _third(client, owner, group):
+    c = signup(client, "민수")
+    join_family(client, owner, group["invite_code"], c)
+    return c
+
+
+def _sharing(client, headers, event_id):
+    return client.get(f"/schedule/events/{event_id}/sharing", headers=headers)
+
+
+def test_sharing_original_lists_recipients_and_copy_shows_origin(client, family):
+    a, b, group = family
+    c = _third(client, a, group)
+    a_id, b_id, c_id = _me(client, a), _me(client, b), _me(client, c)
+    original = _new(client, a, share_with=[b_id, c_id])
+    assert _sharing(client, a, original["id"]).json() == {
+        "shared_by": None,
+        "shared_with": [b_id, c_id],
+    }
+    copy = client.get("/schedule/events", headers=b).json()[0]
+    # 복사본: 보낸 사람은 원본 주인, 받은 사람에는 나와 형제 복사본이 들어간다
+    assert _sharing(client, b, copy["id"]).json() == {
+        "shared_by": a_id,
+        "shared_with": [b_id, c_id],
+    }
+
+
+def test_sharing_keeps_deleted_copy_and_reports_origin_after_original_deleted(client, family):
+    a, b, group = family
+    c = _third(client, a, group)
+    a_id, b_id, c_id = _me(client, a), _me(client, b), _me(client, c)
+    original = _new(client, a, share_with=[b_id, c_id])
+    copy = client.get("/schedule/events", headers=b).json()[0]
+    assert client.delete(f"/schedule/events/{copy['id']}", headers=b).status_code == 204
+    assert _sharing(client, a, original["id"]).json()["shared_with"] == [b_id, c_id]
+    c_copy = client.get("/schedule/events", headers=c).json()[0]
+    assert client.delete(f"/schedule/events/{original['id']}", headers=a).status_code == 204
+    assert _sharing(client, c, c_copy["id"]).json() == {
+        "shared_by": a_id,
+        "shared_with": [b_id, c_id],
+    }
+
+
+def test_sharing_of_unshared_event_is_empty_and_others_get_404(client, family):
+    a, b, _ = family
+    e = _new(client, a)
+    assert _sharing(client, a, e["id"]).json() == {"shared_by": None, "shared_with": []}
+    assert _sharing(client, b, e["id"]).status_code == 404  # 남의 줄
+    assert _sharing(client, a, "nope").status_code == 404

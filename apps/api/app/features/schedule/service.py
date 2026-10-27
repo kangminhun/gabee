@@ -1,13 +1,19 @@
 import uuid
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy.orm import Session
 
 from app.shared.errors import ApiError, bad_request, not_found
 
 from . import repository as repo
-from .models import Event
-from .schemas import EventCreate, EventUpdate
+from .constants import (
+    DEFAULT_TOPIC_COLOR,
+    DEFAULT_TOPIC_NAME,
+    SUGGESTION_CONFIRMED,
+    SUGGESTION_PENDING,
+)
+from .models import Event, EventSuggestion, EventTopic
+from .schemas import EventCreate, EventUpdate, TopicCreate
 from .timeutil import local_tz
 
 
@@ -40,6 +46,8 @@ def create(db: Session, group_id: str, user_id: str, body: EventCreate) -> Event
     starts_at, start_date, start_time, end_time = _when(body)
     memo = body.memo if body.memo is not None else body.note
     targets = _share_targets(db, group_id, user_id, body.share_with)
+    _check_topic(db, group_id, user_id, body.topic_id)
+    suggestion = _pending_suggestion(db, group_id, user_id, body.suggestion_id)
     fields = dict(
         group_id=group_id,
         created_by=user_id,
@@ -56,10 +64,46 @@ def create(db: Session, group_id: str, user_id: str, body: EventCreate) -> Event
         start_time=start_time,
         end_time=end_time,
     )
-    original = Event(id=_new_id(), user_id=user_id, **fields)
-    copies = [Event(id=_new_id(), user_id=t, origin_id=original.id, **fields) for t in targets]
+    # 주제는 사람마다 따로라 복사본에는 붙이지 않는다(받는 사람이 직접 붙인다)
+    # 복사본의 순서(shared_with)는 만든 순서다. created_at 이 같으면 무작위 id 가 순서를 정하므로 1μs 씩 늘려 지정한다.
+    now = datetime.now(UTC)
+    original = Event(
+        id=_new_id(), user_id=user_id, topic_id=body.topic_id, created_at=now, **fields
+    )
+    copies = [
+        Event(
+            id=_new_id(),
+            user_id=t,
+            origin_id=original.id,
+            created_at=now + timedelta(microseconds=i),
+            **fields,
+        )
+        for i, t in enumerate(targets, start=1)
+    ]
+    if suggestion is not None:
+        # 추천에서 등록하면 같은 트랜잭션에서 제안을 확정한다(공유 복사본에는 연결하지 않는다)
+        original.suggestion_id = suggestion.id
+        suggestion.status = SUGGESTION_CONFIRMED
+        suggestion.confirmed_at = now
     repo.add_all(db, [original, *copies])
     return original
+
+
+def _pending_suggestion(
+    db: Session, group_id: str, user_id: str, suggestion_id: str | None
+) -> EventSuggestion | None:
+    """등록에 쓸 제안이 내 대기 제안인지 확인한다(없는 제안·남의 제안·이미 확정·버린 제안은 400)."""
+    if suggestion_id is None:
+        return None
+    suggestion = db.get(EventSuggestion, suggestion_id)
+    if (
+        suggestion is None
+        or suggestion.user_id != user_id
+        or suggestion.group_id != group_id
+        or suggestion.status != SUGGESTION_PENDING
+    ):
+        raise bad_request("invalid_suggestion", "사용할 수 없는 추천이에요")
+    return suggestion
 
 
 def upcoming(db: Session, group_id: str, user_id: str, include_past: bool = False) -> list[Event]:
@@ -103,6 +147,9 @@ def update(db: Session, group_id: str, user_id: str, event_id: str, body: EventU
         event.note = body.memo
     if body.who_ids is not None:
         event.who_ids = list(dict.fromkeys(body.who_ids))
+    if "topic_id" in sent:
+        _check_topic(db, group_id, user_id, body.topic_id)
+        event.topic_id = body.topic_id
 
     if sent & {"start_date", "start_time", "end_time"}:
         _apply_when(event, body, sent)
@@ -155,3 +202,66 @@ def remove(db: Session, group_id: str, user_id: str, event_id: str) -> None:
     if not owns(event, user_id):
         raise ApiError(403, "not_owner", "내 일정만 지울 수 있어요")
     repo.soft_delete(db, event)
+
+
+def sharing(db: Session, group_id: str, user_id: str, event_id: str) -> dict:
+    """공유 관계를 그때그때 계산해 돌려준다(저장하지 않는다). 복사본이면 원본 주인이 shared_by,
+    원본에서 나온 모든 복사본(지운 것 포함)의 주인이 shared_with 다."""
+    event = repo.get(db, group_id, event_id, user_id)
+    if event is None:
+        raise not_found("일정")
+    root = event
+    if event.origin_id is not None:
+        root = repo.get_including_deleted(db, group_id, event.origin_id) or event
+    shared_by = root.user_id if event.origin_id is not None else None
+    owners = [c.user_id for c in repo.copies_of(db, group_id, root.id) if c.user_id is not None]
+    return {"shared_by": shared_by, "shared_with": list(dict.fromkeys(owners))}
+
+
+def set_checked(db: Session, group_id: str, user_id: str, event_id: str, checked: bool) -> Event:
+    """내 줄의 확인·완료 표시를 정한다(약속은 '확인했어요', 할 일은 '완료했어요'). 체크는 각자 자기 줄에서 하고,
+    같은 값을 다시 보내도 그대로다. 일정을 고친 것이 아니라서 edited_at 은 건드리지 않는다."""
+    event = repo.get(db, group_id, event_id, user_id)
+    if event is None:
+        raise not_found("일정")
+    event.checked = checked
+    db.commit()
+    return event
+
+
+def _check_topic(db: Session, group_id: str, user_id: str, topic_id: str | None) -> None:
+    """붙이려는 주제가 내 주제인지 확인한다(없는 주제·남의 주제·지운 주제는 400)."""
+    if topic_id is not None and repo.get_topic(db, group_id, user_id, topic_id) is None:
+        raise bad_request("invalid_topic", "내 주제가 아니에요")
+
+
+def list_topics(db: Session, group_id: str, user_id: str) -> list[EventTopic]:
+    """내 주제 목록. 한 번도 주제를 만든 적이 없으면 기본 주제(경조사)를 먼저 만든다."""
+    if not repo.has_any_topic(db, group_id, user_id):
+        db.add(
+            EventTopic(
+                group_id=group_id,
+                user_id=user_id,
+                name=DEFAULT_TOPIC_NAME,
+                color=DEFAULT_TOPIC_COLOR,
+            )
+        )
+        db.commit()
+    return repo.topics_of(db, group_id, user_id)
+
+
+def create_topic(db: Session, group_id: str, user_id: str, body: TopicCreate) -> EventTopic:
+    if any(t.name == body.name for t in repo.topics_of(db, group_id, user_id)):
+        raise ApiError(409, "topic_exists", "같은 이름의 주제가 있어요")
+    topic = EventTopic(group_id=group_id, user_id=user_id, name=body.name, color=body.color)
+    db.add(topic)
+    db.commit()
+    return topic
+
+
+def remove_topic(db: Session, group_id: str, user_id: str, topic_id: str) -> None:
+    """내 주제를 지운다. 그 주제를 붙였던 일정은 지우지 않고 주제만 뗀다."""
+    topic = repo.get_topic(db, group_id, user_id, topic_id)
+    if topic is None:
+        raise not_found("주제")
+    repo.delete_topic(db, topic)

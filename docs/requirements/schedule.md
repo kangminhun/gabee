@@ -25,10 +25,18 @@
 - 복사본은 만들어진 뒤로는 받은 사람의 일정이다(`origin_id` 는 출처 표시일 뿐). 원본을 고치거나 지워도 복사본은 그대로이고, 복사본의 확인·삭제는 받은 사람이 자기 줄에서 한다.
 - `GET /schedule/events`: 내 줄만 준다(삭제된 것 제외). 주인이 없는 옛 일정(`user_id` 없음)은 그룹 전체가 본다.
 - `POST /schedule/events/{id}/confirm`: 내 줄만 확인한다.
+- `PUT /schedule/events/{id}/checked`: 요청 `{checked: true|false}`. 내 줄의 확인(약속)·완료(할 일) 표시를 정한다. 같은 값을 다시 보내도 그대로이고, 내 줄이 아니거나 지워진 일정은 404. 체크는 각자 자기 줄에서 하고(공유받은 복사본은 따로), 일정을 고친 것이 아니라서 `edited_at` 은 바뀌지 않는다.
 - `DELETE /schedule/events/{id}`: 그 줄의 주인만 지운다(삭제 시각 `deleted_at` 만 채움). 주인이 아니면 403 `not_owner`, 내 줄이 아니면 404.
 - `PATCH /schedule/events/{id}`: 그 줄의 주인만 고친다(아니면 403 `not_owner`, 내 줄이 아니거나 지워진 것은 404). 바꿀 값만 보낸다: `title`, `start_date`, `start_time`, `end_time`, `kind`, `place`, `memo`, `who_ids`. 보내지 않은 값은 그대로이고, 시간(`start_time`·`end_time`)은 `null` 로 보내면 지운다(시간 없음, 시작이 없어지면 끝도 없어진다). 끝나는 시간이 시작보다 늦지 않으면 400 `invalid_time`, 보낸 값이 하나도 없으면 400 `nothing_to_update`. 고친 시각 `edited_at` 을 남기고 옛 컬럼(`starts_at`·`note`)도 맞춘다. 공유 대상은 고칠 수 없다. 원본을 고쳐도 복사본은 그대로이고, 복사본은 받은 사람이 자기 줄에서 고친다.
+- `GET /schedule/events/{id}/sharing`: 읽기 전용, 저장 없이 그때그때 계산한다. 응답 `{shared_by, shared_with}`. 복사본이면 `shared_by` 는 원본 주인(원본이 지워졌어도), 아니면 `null`. `shared_with` 는 원본에서 나온 모든 복사본 주인의 id(받은 사람이 자기 복사본을 지웠어도 남고, 나도 받은 사람이면 포함). 공유 안 한 일정은 `[]`. 내 줄이 아니거나 없으면 404.
+- 주제는 사람마다 자기 것이다. 이름(`name`, 30자)과 색(`color`, 지금은 `rose`·`amber`)을 가진다. 기본 주제 "경조사"는 사람마다 처음 목록을 읽을 때 만들고, 지운 뒤에는 다시 만들지 않는다. 같은 사람의 지우지 않은 주제끼리는 이름이 겹칠 수 없다.
+  - `GET /schedule/topics`: 내 주제 목록(지운 것 제외). `POST /schedule/topics`: `{name, color}` 로 만든다. 이름이 겹치면 409 `topic_exists`.
+  - `DELETE /schedule/topics/{id}`: 내 주제만 지운다(`deleted_at` 만 채움). 그 주제를 붙였던 내 일정은 `topic_id` 를 비운다.
+  - 일정 `POST`·`PATCH` 는 `topic_id` 를 받고 일정 응답에도 `topic_id` 가 있다. `PATCH` 에서 `null` 이면 주제를 지운다. 없거나 지웠거나 남의 주제면 400 `invalid_topic`. 공유 복사본에는 주제를 붙이지 않는다.
 - 옛 컬럼(`starts_at`·`note`·`created_by`·`status`)은 당분간 새 컬럼과 함께 채운다. 제거는 별도 PR(담당자 승인 후).
 - 에이전트(`POST /schedule/agent`)도 호출한 사람의 일정만 읽는다.
+- `GET /schedule/suggestions`: 응답 `{suggestions: [{id, title, kind, start_date, place}], exhausted}`. 추천은 참고용이고 사람마다 하루 최대 3묶음(LLM 3회, 한 묶음 = 같은 `created_at` 의 제안 최대 5개)까지 만든다. 오늘(서버 로컬 날짜) 만든 대기 제안이 있으면 AI 를 부르지 않고 그것을 돌려주고, 없을 때만 새로 만든다. 오늘 3묶음을 다 만들었으면 빈 목록과 `exhausted: true` 를 준다(다음 날 다시 만든다). 모델에는 내 일정(지난 2주~앞으로 60일)의 제목·날짜·시간만 보내고(개인정보는 가림, 가족 이름은 보내지 않음), 결과는 오늘~60일 안의 날짜만 받고 이미 있는 일정·제안과 같은 것은 버린다. AI 를 부를 때만 동의(403 `ai_not_enabled`)와 카드 한도(429)를 본다. 채팅의 `recommend` 의도도 같은 공급을 써서 `suggestion` 카드로 답한다.
+- `POST /schedule/events` 에 `suggestion_id` 를 보내면 그 제안(내 대기 제안만, 아니면 400 `invalid_suggestion`)으로 등록한 것으로 보고, 일정에 연결하며 제안을 확정한다(같은 트랜잭션). 공유 복사본에는 연결하지 않는다.
 
 ## 데이터
 - 항목: 형태, 제목, 날짜(필수), 시작·종료 시간(선택), 종일, 장소(직접 입력), 메모, 누구(여러 명), 주제, 공유 대상, 만든 사람, 확인·완료 여부.

@@ -1,11 +1,11 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.features.family_group.models import GroupMember
 
-from .models import Event
+from .models import Event, EventTopic
 
 
 def _visible(user_id: str | None) -> list:
@@ -25,6 +25,22 @@ def add_all(db: Session, events: list[Event]) -> None:
 def get(db: Session, group_id: str, event_id: str, user_id: str | None = None) -> Event | None:
     return db.scalar(
         select(Event).where(Event.id == event_id, Event.group_id == group_id, *_visible(user_id))
+    )
+
+
+def get_including_deleted(db: Session, group_id: str, event_id: str) -> Event | None:
+    """지워진 줄까지 포함해 그룹 안의 한 줄을 읽는다(공유 출처를 밝히기 위해)."""
+    return db.scalar(select(Event).where(Event.id == event_id, Event.group_id == group_id))
+
+
+def copies_of(db: Session, group_id: str, root_id: str) -> list[Event]:
+    """원본에서 나온 복사본들(지워진 것 포함), 만들어진 순서대로."""
+    return list(
+        db.scalars(
+            select(Event)
+            .where(Event.group_id == group_id, Event.origin_id == root_id)
+            .order_by(Event.created_at, Event.id)
+        )
     )
 
 
@@ -52,4 +68,48 @@ def member_ids(db: Session, group_id: str, user_ids: list[str]) -> set[str]:
 
 def soft_delete(db: Session, event: Event) -> None:
     event.deleted_at = datetime.now(UTC)
+    db.commit()
+
+
+def topics_of(db: Session, group_id: str, user_id: str) -> list[EventTopic]:
+    return list(
+        db.scalars(
+            select(EventTopic)
+            .where(
+                EventTopic.group_id == group_id,
+                EventTopic.user_id == user_id,
+                EventTopic.deleted_at.is_(None),
+            )
+            .order_by(EventTopic.created_at, EventTopic.id)
+        )
+    )
+
+
+def has_any_topic(db: Session, group_id: str, user_id: str) -> bool:
+    """지운 주제까지 포함해 한 번이라도 만든 적이 있는가(기본 주제를 다시 만들지 않기 위해)."""
+    return (
+        db.scalar(
+            select(EventTopic.id)
+            .where(EventTopic.group_id == group_id, EventTopic.user_id == user_id)
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def get_topic(db: Session, group_id: str, user_id: str, topic_id: str) -> EventTopic | None:
+    return db.scalar(
+        select(EventTopic).where(
+            EventTopic.id == topic_id,
+            EventTopic.group_id == group_id,
+            EventTopic.user_id == user_id,
+            EventTopic.deleted_at.is_(None),
+        )
+    )
+
+
+def delete_topic(db: Session, topic: EventTopic) -> None:
+    """주제를 소프트 삭제하고, 그 주제를 붙인 일정의 topic_id 는 비운다."""
+    topic.deleted_at = datetime.now(UTC)
+    db.execute(update(Event).where(Event.topic_id == topic.id).values(topic_id=None))
     db.commit()
