@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -14,7 +14,7 @@ import TogetherRow from "../components/TogetherRow";
 import WeekStrip from "../components/WeekStrip";
 import { briefingLabels } from "../briefing";
 import { useNewReceivedCount } from "../requests";
-import { toggleChecked, useScheduleItems } from "../store";
+import { refreshItemsIfStale, toggleChecked, useScheduleItems } from "../store";
 import { draftDateOf, suggestionExtras } from "../suggestion_convert";
 import { MOCK_SUGGESTIONS, SUGGESTIONS_ASK_TEXT, SUGGESTIONS_DONE_TEXT, SUGGESTIONS_FAILED_TEXT, SUGGESTIONS_LOADING_TEXT, pickCheckCard } from "../suggestions";
 import { reloadSuggestions, useSuggestions } from "../suggestions_store";
@@ -39,6 +39,12 @@ export default function ScheduleScreen() {
   const router = useRouter();
   const items = useScheduleItems();
   const newCount = useNewReceivedCount();
+  // 탭이 다시 보일 때 서버 일정을 다시 읽는다: AI 채팅·가족 채팅·다른 기기에서 만든 일정이 탭을 껐다 켜지 않아도 보인다
+  useFocusEffect(
+    useCallback(() => {
+      refreshItemsIfStale();
+    }, []),
+  );
   const today = todayKey();
   // 주간 스트림에서 고른 날. 아래 브리핑이 이 날과 그 다음 날로 바뀐다(처음엔 오늘).
   const [selected, setSelected] = useState(today);

@@ -6,6 +6,7 @@ import { getMyGroup } from "../family-group/api";
 import * as api from "./api";
 import { buildFamily } from "./members";
 import { createMockItems, members, topics } from "./mock";
+import { isStale } from "./refresh";
 
 // 여러 화면이 같은 목록을 보도록 한 곳에 둔다. 서버 주소가 있으면(EXPO_PUBLIC_API_URL) 서버의 내 일정을 읽고 쓰며,
 // 화면에는 바로 반영한 뒤 서버가 실패하면 되돌린다. 주소가 없으면 예전처럼 메모리 mock 으로 동작한다.
@@ -14,6 +15,8 @@ let items = useServer ? [] : createMockItems();
 let nextId = 100;
 let family = null; // 서버 모드에서 가족 그룹을 읽은 뒤의 id 변환기
 let loading = null;
+let loadedAt = 0; // 서버에서 일정을 마지막으로 읽은 시각(ms). 탭이 다시 보일 때 다시 읽을지 정한다
+let writes = 0; // 서버에 쓰는 중인 수정·삭제·체크 수. 0 이 아니면 다시 읽지 않는다(방금 한 수정이 옛 값으로 덮이지 않게)
 const pendingCreate = new Map(); // 임시 id → 서버에 만드는 중인 일정의 서버 id(그동안 온 수정·삭제·체크는 그 뒤에 보낸다)
 const aliases = new Map(); // 임시 id → 만들어진 서버 id
 const listeners = new Set();
@@ -44,6 +47,7 @@ function ensureLoaded() {
     members.splice(0, members.length, ...family.members);
     topics.splice(0, topics.length, ...serverTopics.map(({ id, name, color }) => ({ id, name, color })));
     items = events.map((event) => api.toItem(event, family));
+    loadedAt = Date.now();
     emit();
   })().catch((error) => {
     warn("일정 불러오기", error);
@@ -106,6 +110,16 @@ export function useScheduleItem(id) {
   return useScheduleItems().find((item) => item.id === id);
 }
 
+/** 서버에 쓰는 요청이 끝날 때까지 다시 읽기를 미룬다. 요청 결과(성공·실패)는 그대로 호출한 쪽으로 간다. */
+const track = (promise) => {
+  writes += 1;
+  const done = () => {
+    writes -= 1;
+  };
+  promise.then(done, done);
+  return promise;
+};
+
 const replaceItem = (id, next) => {
   items = items.map((item) => (item.id === id ? next(item) : item));
   emit();
@@ -164,17 +178,19 @@ export function updateItem(id, patch) {
   const current = items.find((item) => item.id === id);
   replaceItem(id, (item) => ({ ...item, ...patch }));
   if (!useServer || !current) return;
-  (async () => {
-    const f = await ready();
-    const sid = await serverId(id);
-    const body = api.toPatchBody(patch, current, f);
-    if (Object.keys(body).length === 0) return;
-    const saved = await api.updateEvent(sid, body);
-    replaceItem(sid, (item) => ({
-      ...api.toItem(saved, f),
-      sharedWith: item.sharedWith,
-    }));
-  })().catch((error) => {
+  track(
+    (async () => {
+      const f = await ready();
+      const sid = await serverId(id);
+      const body = api.toPatchBody(patch, current, f);
+      if (Object.keys(body).length === 0) return;
+      const saved = await api.updateEvent(sid, body);
+      replaceItem(sid, (item) => ({
+        ...api.toItem(saved, f),
+        sharedWith: item.sharedWith,
+      }));
+    })(),
+  ).catch((error) => {
     warn("일정 수정", error);
     restore(before);
   });
@@ -186,12 +202,10 @@ export function removeItem(id) {
   items = items.filter((item) => item.id !== id);
   emit();
   if (!useServer) return;
-  serverId(id)
-    .then(api.deleteEvent)
-    .catch((error) => {
-      warn("일정 삭제", error);
-      restore(before);
-    });
+  track(serverId(id).then(api.deleteEvent)).catch((error) => {
+    warn("일정 삭제", error);
+    restore(before);
+  });
 }
 
 /** 약속은 확인, 할 일은 완료. 다시 누르면 해제. @param {string} id */
@@ -200,12 +214,10 @@ export function toggleChecked(id) {
   const current = items.find((item) => item.id === id);
   replaceItem(id, (item) => ({ ...item, checked: !item.checked }));
   if (!useServer || !current) return;
-  serverId(id)
-    .then((sid) => api.setEventChecked(sid, !current.checked))
-    .catch((error) => {
-      warn("확인 표시", error);
-      restore(before);
-    });
+  track(serverId(id).then((sid) => api.setEventChecked(sid, !current.checked))).catch((error) => {
+    warn("확인 표시", error);
+    restore(before);
+  });
 }
 
 /**
@@ -267,14 +279,31 @@ export async function loadSharing(id) {
   }
 }
 
-/** 에이전트가 서버에서 일정을 바꿨을 때 내 일정을 다시 읽는다(서버 모드에서만). */
+/**
+ * 에이전트가 서버에서 일정을 바꿨을 때 내 일정을 다시 읽는다(서버 모드에서만).
+ * 읽는 사이에 내가 한 등록·수정·삭제·체크가 서버에 가는 중이면 결과를 버린다(방금 한 수정이 옛 서버 값으로 덮이지 않게).
+ */
 export async function reloadItems() {
   if (!useServer) return;
   try {
     const f = await ready();
-    items = (await api.listEvents()).map((event) => api.toItem(event, f));
+    const events = await api.listEvents();
+    if (writes > 0 || pendingCreate.size > 0) return;
+    items = events.map((event) => api.toItem(event, f));
+    loadedAt = Date.now();
     emit();
   } catch (error) {
     warn("일정 다시 읽기", error);
   }
+}
+
+/**
+ * 일정 탭이 다시 보일 때 부른다: AI 채팅·가족 채팅·다른 기기에서 서버에 만든 일정을 반영한다.
+ * 처음 읽기가 끝나기 전이거나 최근(REFRESH_MIN_MS)에 읽었거나 내 쓰기가 진행 중이면 아무것도 하지 않는다.
+ * @param {number} [now] 지금 시각(ms), 시험용
+ * @returns {Promise<void>}
+ */
+export async function refreshItemsIfStale(now = Date.now()) {
+  if (!useServer || writes > 0 || pendingCreate.size > 0 || !isStale(loadedAt, now)) return;
+  await reloadItems();
 }

@@ -5,7 +5,8 @@
 - 요구사항: docs/requirements/schedule.md
 
 ## 구현된 것
-앱(`apps/mobile/src/features/schedule/`), mock 데이터 기준. 서버 연동 없음.
+앱(`apps/mobile/src/features/schedule/`). 서버 주소(`EXPO_PUBLIC_API_URL`)가 있으면 서버의 내 일정·주제·가족을 읽고 쓰고, 없으면 mock 데이터로 동작한다(아래 화면별 서술의 "mock 저장소"는 서버 주소가 없을 때의 동작 기준인 예전 서술이다).
+- **일정 탭이 다시 보일 때 서버 일정을 다시 읽는다**(`ScheduleScreen` 의 `useFocusEffect` → `store.js` 의 `refreshItemsIfStale`). AI 채팅(일정 에이전트)·가족 채팅 분석 패널·다른 기기에서 서버에 만든 일정이 앱을 다시 열지 않아도 탭에 보이게 하려는 것이다. 마지막으로 읽은 뒤 3초(`refresh.js` 의 `REFRESH_MIN_MS`) 안이면 건너뛰고, 내 등록·수정·삭제·체크가 서버에 가는 중이면 건너뛰며(읽는 사이에 시작됐으면 결과를 버린다) 방금 한 수정이 옛 서버 값으로 덮이지 않는다. 시험 `tests/schedule_refresh.test.js`.
 - `constants.js`: 형태·체크 라벨, 막대·주제·점 색(임시 값)
 - `model.js`: 항목 타입(JSDoc), 정렬, 필터(누구는 "또는", 줄끼리 "그리고", "부모님" 칩 포함), 누구 처리("부모님" 합치기, 공백은 만든 사람)
 - `mock.js`, `store.js`: 오늘 기준 샘플과 메모리 저장소(추가·수정·삭제·체크)
