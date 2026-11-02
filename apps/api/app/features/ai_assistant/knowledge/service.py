@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.shared.errors import ApiError, not_found
 
+from .. import family_names
 from ..ingest import masking
 from . import repository as repo
 from .chunking import DOUBT_MARK, UNREAD_MARK, split_markdown
@@ -79,6 +80,7 @@ def ingest(
         occurred_on=occurred_on,
         has_unread_parts=UNREAD_MARK in body_md,
         sensitivity=_sensitivity(kind_label, sensitivity),
+        family_user_ids=family_names.extract_ids(title, body_md) or None,
     )
     return repo.add_item(db, item, _chunks(embedder, group_id, body_md))
 
@@ -108,8 +110,12 @@ def update_item(db: Session, group_id: str, item_id: str, changes: dict) -> Know
     embedder = _embedder(db)
     title = changes.get("title") or item.title
     kind = changes.get("kind_label") or item.kind_label
-    body = changes.get("body_md") or item.body_md
-    body = masking.mask_text(body, masking.sensitive_kind(body))
+    # 앱은 되돌린 이름을 보여 주므로 사용자가 고친 글에는 실명이 들어 있다 -> 가리기 전에 다시 자리표시로 바꾼다.
+    # 이미 저장된 글(자리표시가 있다)도 같은 길을 지나게 해서 user_id 숫자 덩어리가 번호로 오인되지 않게 한다.
+    tagger = family_names.FamilyTagger(family_names.load_members(db, group_id))
+    title = tagger.tag(title)
+    body = tagger.protect(changes.get("body_md") or item.body_md)
+    body = tagger.expand(masking.mask_text(body, masking.sensitive_kind(body)))
     lines = [
         ln.removesuffix(DOUBT_MARK).rstrip()  # 사용자가 확인했으니 [불확실] 표시는 지운다
         for ln in body.split("\n")
@@ -128,6 +134,7 @@ def update_item(db: Session, group_id: str, item_id: str, changes: dict) -> Know
         or _sensitivity(kind, None) == "sensitive"
     )
     item.title, item.kind_label, item.body_md = title, kind, body
+    item.family_user_ids = family_names.extract_ids(title, body) or None
     if "occurred_on" in changes:
         item.occurred_on = changes["occurred_on"]
     item.has_unread_parts = False
@@ -145,8 +152,10 @@ def search(
     date_from: date | None = None,
     date_to: date | None = None,
     include_sensitive: bool = True,
+    family_user_ids: list[str] | None = None,
 ) -> list[Hit]:
-    """질문과 가장 가까운 기록을 점수 순으로 돌려준다(기록마다 가장 가까운 조각 하나)."""
+    """질문과 가장 가까운 기록을 점수 순으로 돌려준다(기록마다 가장 가까운 조각 하나).
+    family_user_ids 를 주면 그 가족 중 한 명이라도 등장한 기록만 본다(빈 목록이면 결과 없음)."""
     embedder = _embedder(db)
     rows = repo.search_chunks(
         db,
@@ -157,6 +166,7 @@ def search(
         date_from,
         date_to,
         include_sensitive,
+        family_user_ids=family_user_ids,
     )
     best: dict[str, Hit] = {}
     for chunk, item, score in rows:  # 점수 순이라 기록마다 처음 나온 조각이 가장 가깝다

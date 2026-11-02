@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.shared.db import SessionLocal
 from app.shared.errors import ApiError
 
+from . import family_names
 from . import repository as repo
 from .ingest import converters, masking
 from .ingest import service as ingest_service
@@ -59,12 +60,16 @@ def process_file(photo_id: str, group_id: str, user_id: str, data: bytes, filena
     status = "failed"
     with _SLOTS:
         try:
+            # 가족 이름은 가리기 전에 자리표시로 바꾼다(분류를 외부 서비스에 맡겨도 실명이 나가지 않는다)
+            with SessionLocal() as db:
+                family = family_names.FamilyTagger(family_names.load_members(db, group_id))
             result = ingest_service.ingest_file(
                 group_id,
                 data,
                 filename,
                 ocr=processors.ocr,
                 jev=processors.jev,
+                family=family,
             )
             if result.quality.status != "failed":
                 with SessionLocal() as db:
@@ -97,9 +102,11 @@ def status(db: Session, group_id: str, photo_id: str) -> FileStatusOut | None:
         get_item(db, group_id, photo_id) if photo.status in ("analyzed", "needs_review") else None
     )
     if item is not None:
-        out.title, out.kind_label = item.title, item.kind_label
-        out.description = _describe(item.body_md)
-        out.doubts = _doubts(item.body_md)
+        names = family_names.shown_names(family_names.load_members(db, group_id))
+        body = family_names.restore(item.body_md, names)  # 자리표시를 현재 이름으로(자르기 전에)
+        out.title, out.kind_label = family_names.restore(item.title, names), item.kind_label
+        out.description = _describe(body)
+        out.doubts = _doubts(body)
         out.needs_description = from_ingest.needs_description(item.kind_label, item.body_md)
     return out
 
@@ -113,13 +120,18 @@ def set_description(db: Session, group_id: str, photo_id: str, text: str) -> Fil
         return None
     if item.kind_label != from_ingest.PHOTO_KIND:
         raise ApiError(409, "not_a_photo", "사진에만 설명을 달 수 있어요")
-    text = " ".join(masking.mask_text(text).split())[: from_ingest.DESCRIPTION_MAX]
+    # 설명에 쓴 가족 이름도 가리기 전에 자리표시로 바꾼다(저장되는 글에는 실명이 없다)
+    tagger = family_names.FamilyTagger(family_names.load_members(db, group_id))
+    masked = " ".join(tagger.expand(masking.mask_text(tagger.protect(text))).split())
+    text = family_names.clip(masked, from_ingest.DESCRIPTION_MAX)
     changes = {"body_md": from_ingest.with_description(item.body_md, text)}
     before = from_ingest.current_description(item.body_md)
     if from_ingest.is_default_title(item.title, item.kind_label) or (
-        before and item.title == before[:50]
+        before and item.title == family_names.clip(before, 50)
     ):
-        changes["title"] = text[:50]  # 제목이 기본값이거나 이전 설명이면 새 설명이 제목이 된다
+        changes["title"] = family_names.clip(
+            text, 50
+        )  # 제목이 기본값이거나 이전 설명이면 새 설명이 제목이 된다
     knowledge_service.update_item(db, group_id, photo_id, changes)
     return status(db, group_id, photo_id)
 

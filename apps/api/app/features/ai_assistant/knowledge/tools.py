@@ -7,13 +7,15 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from .. import family_names
 from . import service
 
 TOOL_SPECS = [
     {
         "name": "search_knowledge",
         "description": "가족이 올려 둔 문서·사진 기록(고지서, 영수증, 병원 내역, 증명서 등)에서 질문과 관련된 기록을 찾는다. "
-        "올려 둔 문서의 내용이 필요할 때만 부른다. 가계 장부 지출, 돌봄 기록, 일정, 채팅 대화는 여기에 없다.",
+        "올려 둔 문서의 내용이 필요할 때만 부른다. 가계 장부 지출, 돌봄 기록, 일정, 채팅 대화는 여기에 없다. "
+        "특정 가족의 기록만 보려면 member 에 그 가족의 이름이나 별칭을 넣는다. 결과의 family 는 그 기록에 나오는 가족이다.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -22,6 +24,10 @@ TOOL_SPECS = [
                 "kind_label": {"type": "string", "description": "분류 이름(예: 전기요금 고지서)"},
                 "date_from": {"type": "string", "description": "YYYY-MM-DD"},
                 "date_to": {"type": "string", "description": "YYYY-MM-DD"},
+                "member": {
+                    "type": "string",
+                    "description": "이 가족이 등장하는 기록만(가족 구성원의 이름이나 별칭, 예: 민훈)",
+                },
             },
             "required": ["query"],
         },
@@ -62,7 +68,27 @@ def search_knowledge(
     date_from: str | None = None,
     date_to: str | None = None,
     include_sensitive: bool = True,
+    member: str | None = None,
 ) -> dict:
+    """member 를 주면 그 가족이 등장한 기록만 찾는다. 이름을 모르면 빈 결과와 안내를 돌려준다(필터를 조용히 무시하지 않는다).
+    글 속 `[가족:<id>]` 는 이 그룹의 현재 이름으로 되돌려서 준다."""
+    members = family_names.load_members(db, group_id)
+    names = family_names.shown_names(members)
+    wanted: list[str] | None = None
+    notes = [
+        "has_unread_parts 가 true 이면 원본에서 읽지 못한 부분이 있으니 값을 단정하지 말고 확인을 권하세요."
+    ]
+    if member and member.strip():
+        wanted = family_names.match_member(members, member)
+        if not wanted:
+            return {
+                "results": [],
+                "note": f"'{member.strip()}' 이름의 가족 구성원을 찾지 못했어요. 가족 구성원의 이름이나 별칭으로 다시 찾아보세요.",
+            }
+        if len(wanted) > 1:
+            notes.append(
+                f"'{member.strip()}' 와 이름이 같은 가족이 여러 명이라 모두 합쳐 찾았어요. 결과의 family 로 구분하세요."
+            )
     hits = service.search(
         db,
         group_id,
@@ -72,6 +98,7 @@ def search_knowledge(
         date_from=_day(date_from),
         date_to=_day(date_to),
         include_sensitive=include_sensitive,
+        family_user_ids=wanted,
     )
     hits = _one_per_file(hits)
     return {
@@ -79,8 +106,9 @@ def search_knowledge(
             {
                 "item_id": h.item.id,
                 "kind_label": h.item.kind_label,
-                "title": h.item.title,
-                "text": h.chunk.text,
+                "title": family_names.restore(h.item.title, names),
+                "family": family_names.family_of(h.item.family_user_ids, names),
+                "text": family_names.restore(h.chunk.text, names),
                 "page": h.chunk.page_label,
                 "date": h.item.occurred_on.isoformat() if h.item.occurred_on else None,
                 "source_path": h.item.source_path,
@@ -90,7 +118,7 @@ def search_knowledge(
             }
             for h in hits
         ],
-        "note": "has_unread_parts 가 true 이면 원본에서 읽지 못한 부분이 있으니 값을 단정하지 말고 확인을 권하세요.",
+        "note": " ".join(notes),
     }
 
 
@@ -115,11 +143,13 @@ def get_item(db: Session, group_id: str, item_id: str, include_sensitive: bool =
         return {
             "error": "민감한 기록이라 이 대화에서는 내용을 볼 수 없어요. 앱의 기록 화면에서 직접 확인해 주세요."
         }
+    names = family_names.shown_names(family_names.load_members(db, group_id))
     return {
         "item_id": item.id,
         "kind_label": item.kind_label,
-        "title": item.title,
-        "text": item.body_md,
+        "title": family_names.restore(item.title, names),
+        "family": family_names.family_of(item.family_user_ids, names),
+        "text": family_names.restore(item.body_md, names),
         "date": item.occurred_on.isoformat() if item.occurred_on else None,
         "source_path": item.source_path,
         "has_unread_parts": item.has_unread_parts,
@@ -137,12 +167,14 @@ def list_items(
     items = service.list_items(db, group_id, kind_label, min(max(limit, 1), 50))
     if not include_sensitive:
         items = [i for i in items if i.sensitivity != "sensitive"]
+    names = family_names.shown_names(family_names.load_members(db, group_id))
     return {
         "items": [
             {
                 "item_id": i.id,
                 "kind_label": i.kind_label,
-                "title": i.title,
+                "title": family_names.restore(i.title, names),
+                "family": family_names.family_of(i.family_user_ids, names),
                 "date": i.occurred_on.isoformat() if i.occurred_on else None,
             }
             for i in items
