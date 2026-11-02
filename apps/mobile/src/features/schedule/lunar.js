@@ -40,14 +40,6 @@ export function lunarToSolar(year, month, day, leap = false) {
 }
 
 /**
- * 그 해 그 달(음력)에 윤달이 있는지.
- * @returns {boolean}
- */
-export function hasLeapMonth(year, month) {
-  return lunarToSolar(year, month, 1, true) !== null;
-}
-
-/**
  * 달력 칸에 쓰는 짧은 글: 음력 1일(초하루)만 "10.1", 윤달이면 "윤10.1". 다른 날은 null.
  * @param {string} dateKey
  * @returns {string | null}
@@ -56,15 +48,4 @@ export function firstDayLabel(dateKey) {
   const l = solarToLunar(dateKey);
   if (!l || l.day !== 1) return null;
   return `${l.leap ? "윤" : ""}${l.month}.1`;
-}
-
-/**
- * "음력 10월 1일", 윤달은 "음력 윤10월 1일". 변환할 수 없으면 빈 글자.
- * @param {string} dateKey
- * @returns {string}
- */
-export function lunarText(dateKey) {
-  const l = solarToLunar(dateKey);
-  if (!l) return "";
-  return `음력 ${l.leap ? "윤" : ""}${l.month}월 ${l.day}일`;
 }

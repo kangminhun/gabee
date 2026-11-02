@@ -16,8 +16,6 @@ import TopicChips from "../components/TopicChips";
 import WhoChips from "../components/WhoChips";
 import { KIND, KIND_LABEL } from "../constants";
 import { useHiddenWho } from "../favorites_hook";
-import { lunarText } from "../lunar";
-import { useLunarOn } from "../lunar_setting";
 import { ME_ID } from "../mock";
 import { addItem, addTopic, loadSharing, removeTopic, updateItem, useMembers, useScheduleItem, useTopics } from "../store";
 import { markUsed } from "../suggestions_store";
@@ -51,7 +49,6 @@ export default function RegisterScreen() {
       : { allDay: false, startTime: null, endTime: null },
   );
   const [dateOpen, setDateOpen] = useState(false);
-  const lunarOn = useLunarOn();
   const [timeOpen, setTimeOpen] = useState(false);
   const [triedSave, setTriedSave] = useState(false);
   const topics = useTopics();
@@ -192,12 +189,7 @@ export default function RegisterScreen() {
 
           <View style={styles.group}>
             <FormField label="날짜" hint="필수">
-              <PressBox
-                value={date ? formatDateWithYear(date) : ""}
-                sub={date && lunarOn ? lunarText(date) : ""}
-                placeholder="날짜를 선택해 주세요"
-                onPress={() => setDateOpen(true)}
-              />
+              <PressBox value={date ? formatDateWithYear(date) : ""} placeholder="날짜를 선택해 주세요" onPress={() => setDateOpen(true)} />
             </FormField>
             <FormField
               label="시간"

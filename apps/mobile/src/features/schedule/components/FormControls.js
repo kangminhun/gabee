@@ -45,16 +45,13 @@ export function TextBox({ value, onChangeText, placeholder, multiline = false })
 }
 
 /**
- * 눌러서 시트를 여는 입력 칸. 값이 없으면 안내 글자, 오른쪽에 › 표시. sub 가 있으면 값 뒤에 작은 글씨로 덧붙인다(예: 날짜 뒤 음력).
- * @param {{ value?: string, placeholder?: string, sub?: string, onPress?: () => void }} props
+ * 눌러서 시트를 여는 입력 칸. 값이 없으면 안내 글자, 오른쪽에 › 표시.
+ * @param {{ value?: string, placeholder?: string, onPress?: () => void }} props
  */
-export function PressBox({ value, placeholder, sub, onPress }) {
+export function PressBox({ value, placeholder, onPress }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" style={[styles.box, styles.pressBox]}>
-      <Text style={[styles.value, !value && styles.placeholder]}>
-        {value || placeholder || ""}
-        {value && sub ? <Text style={styles.sub}>{`  ${sub}`}</Text> : null}
-      </Text>
+      <Text style={[styles.value, !value && styles.placeholder]}>{value || placeholder || ""}</Text>
       <Text style={styles.chevron}>›</Text>
     </Pressable>
   );
@@ -81,6 +78,5 @@ const styles = StyleSheet.create({
   pressBox: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   value: { flex: 1, fontSize: 16, color: colors.text },
   placeholder: { color: colors.textMuted },
-  sub: { fontSize: 13, color: colors.accent },
   chevron: { fontSize: 18, color: colors.textMuted },
 });
