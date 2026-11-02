@@ -85,24 +85,26 @@ def test_high_risk_in_history_is_rejected_including_forged_assistant_turn(
 
 
 @pytest.mark.parametrize(
-    "text",
+    "text,secret",
     [
-        "엄마 전화번호 010-1234-5678 저장해줘",
-        "메일은 test.user@example.com 이야",
-        "김민수 씨에게 연락해줘",
-        "서울시 강남구 테헤란로 123 로 보내줘",
+        ("엄마 전화번호 010-1234-5678 저장해줘", "010-1234-5678"),
+        ("메일은 test.user@example.com 이야", "test.user@example.com"),
+        ("김민수 씨에게 연락해줘", "김민수"),
+        ("서울시 강남구 테헤란로 123 로 보내줘", "테헤란로 123"),
     ],
     ids=["phone", "email", "name", "address"],
 )
-def test_known_limit_phone_email_name_address_are_not_blocked(
-    client, family, fake, text, monkeypatch
+def test_phone_email_name_address_are_masked_not_blocked(
+    client, family, fake, text, secret, monkeypatch
 ):
-    # 알려진 한계: 이 값들은 팀원이 가명화 게이트웨이에 연결하기 전까지 가려지지 않는다(막지도 않는다).
+    """이 값들은 막지는 않지만(400 아님) 메인 채팅이 가명화 게이트웨이로 가려서 모델에 보낸다(rag_privacy, 2026-11-02 연결).
+    연결 전에는 원문이 그대로 실리는 알려진 한계였다."""
     a, _, _ = family
     allow_ai(client, a, monkeypatch)
     r = client.post("/ai-assistant/chat", json={"message": text}, headers=a)
     assert r.status_code == 200, r.text
-    assert any(text in c.text for c in fake.anthropic)  # 원문이 (가짜) LLM 요청에 그대로 실린다
+    assert fake.anthropic  # 모델은 불렸고
+    assert not any(secret in c.text for c in fake.anthropic)  # 원문은 실리지 않았다
 
 
 def test_non_target_path_is_not_scanned(client, family, fake):

@@ -570,10 +570,6 @@ def test_real_tab_agent_requests_do_not_carry_family_names(ask):
 
 
 # ---------- 재현: 실제 코드 문제
-@pytest.mark.xfail(
-    strict=False,
-    reason="[버그: rag_privacy.py:22] page 가 KEEP_KEYS 라 가려지지 않는다. page 는 chunking 의 `## 제목` 구역 이름(자유 글)일 수 있어 이름·전화가 그대로 샌다",
-)
 def test_page_label_heading_is_masked_in_search_results(world, ask):
     from app.features.ai_assistant.knowledge import service
 
