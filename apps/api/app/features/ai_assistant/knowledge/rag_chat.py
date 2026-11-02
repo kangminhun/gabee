@@ -19,12 +19,13 @@ from app.shared.errors import ApiError
 from app.shared.llm import client as llm
 from app.shared.llm import transport
 from app.shared.llm.agent import build_messages
+from app.shared.llm.chat_model import PostChatModel, to_langchain_messages
 
 from .. import (
     agents,
     limits,  # noqa: F401  (limits: 어시스턴트 호출 한도를 따로 세도록 등록)
 )
-from . import tools
+from . import rag_graph, tools
 
 SYSTEM_PROMPT = (
     "당신은 가족 비서 '가비'입니다. 가족이 올려 둔 문서·사진(고지서, 영수증, 병원 내역, 증명서 등)의 내용을 묻는 질문은 "
@@ -189,6 +190,53 @@ def _fallback(db: Session, group_id: str, question: str) -> AskResult:
     )
 
 
+def _handle_calls(
+    calls: list[dict],
+    *,
+    db: Session,
+    group_id: str,
+    user: User | None,
+    audience: str,
+    with_agents: bool,
+    post: Post,
+    result: AskResult,
+    seen: set[str],
+    refs: dict[str, int],
+) -> rag_graph.ToolRound:
+    """모델이 부른 도구를 실행하고 출처·제안·확인 카드를 `result` 에 모은다. 직통 응답이 되면 그 글도 함께 돌려준다."""
+    outputs: list[tuple[str, str, bool]] = []
+    direct = None  # (에이전트 이름, 돌려받은 결과, 쓰기 제안) — 이번 단계에서 부른 탭 에이전트
+    err = False
+    for call in calls:
+        args = call.get("args") or {}
+        record = {"name": call["name"], "input": args}
+        result.tool_calls.append(record)
+        try:
+            if with_agents and agents.is_agent_tool(call["name"]):
+                data, record["agent_tool_calls"], made, cards = agents.call(
+                    db, group_id, user, call["name"], args, post, audience
+                )
+                result.proposals.extend(made)
+                direct = (call["name"], data, made)
+                result.confirmations.extend(cards)
+            else:
+                data = _run_tool(db, group_id, call["name"], args)
+            err = False
+        except (ValueError, ApiError, TypeError) as e:
+            data, err = {"error": str(e)}, True
+        for r in data.get("results", []) + ([data] if "item_id" in data else []):
+            r["ref"] = refs.setdefault(r["item_id"], len(refs) + 1)  # LLM 이 [ref] 로 인용한다
+            if r["item_id"] not in seen:
+                seen.add(r["item_id"])
+                result.sources.append(_source(r, r["ref"]))
+        outputs.append((call["id"], json.dumps(data, ensure_ascii=False), err))
+    if _direct_reply_ready(calls, result, direct, err):
+        return rag_graph.ToolRound(
+            outputs, _direct_text(direct)
+        )  # 에이전트의 답을 그대로(메인 모델 호출 1번 절약)
+    return rag_graph.ToolRound(outputs)
+
+
 def ask(
     db: Session,
     group_id: str,
@@ -201,80 +249,44 @@ def ask(
     """질문 하나에 답한다. `post` 는 테스트에서 가짜 LLM 을 끼우는 자리다.
 
     `user` 가 있으면 정산·돌봄 탭 에이전트에게 물어볼 수 있다(DB 는 탭 에이전트만 읽는다). 탭 에이전트의 모델 호출도
-    같은 `post` 를 쓰므로 `ask_guarded` 의 관문 한 번에 함께 센다."""
+    같은 `post` 를 쓰므로 `ask_guarded` 의 관문 한 번에 함께 센다. 도구를 부르며 답하는 반복은 `rag_graph`(랭그래프)가 한다."""
     if post is None:
         if not settings.anthropic_api_key:
             return _fallback(db, group_id, question)
         post = _post
-    messages = build_messages(question, history)
     # 가족 그룹이 AI 를 켠 경우에만 정산·돌봄 에이전트에게 물을 수 있다(가계·위치가 담당 에이전트를 거쳐 외부로 나가므로)
     with_agents = user is not None and ai_guard.is_enabled(db, group_id)
     result = AskResult("", "ai")
     seen: set[str] = set()
     refs: dict[str, int] = {}
+    model = PostChatModel(
+        post=post,
+        llm_model=settings.llm_model,
+        max_tokens=1024,
+        system=system_prompt(with_agents),
+        tools=tools.TOOL_SPECS + (agents.tool_specs() if with_agents else []),
+    )
+    run = rag_graph.Run(
+        model=model,
+        handle=lambda calls: _handle_calls(
+            calls,
+            db=db,
+            group_id=group_id,
+            user=user,
+            audience=audience,
+            with_agents=with_agents,
+            post=post,
+            result=result,
+            seen=seen,
+            refs=refs,
+        ),
+        max_steps=MAX_STEPS,
+    )
     try:
-        for _ in range(MAX_STEPS):
-            reply = post(
-                {
-                    "model": settings.llm_model,
-                    "max_tokens": 1024,
-                    "system": system_prompt(with_agents),
-                    "tools": tools.TOOL_SPECS + (agents.tool_specs() if with_agents else []),
-                    "messages": messages,
-                }
-            )
-            content = reply.get("content") or []
-            calls = [c for c in content if c.get("type") == "tool_use"]
-            if not calls:
-                result.answer = "".join(
-                    c.get("text", "") for c in content if c.get("type") == "text"
-                ).strip()
-                break
-            messages.append({"role": "assistant", "content": content})
-            outputs = []
-            direct = (
-                None  # (에이전트 이름, 돌려받은 결과, 쓰기 제안) — 이번 단계에서 부른 탭 에이전트
-            )
-            for call in calls:
-                args = call.get("input") or {}
-                record = {"name": call["name"], "input": args}
-                result.tool_calls.append(record)
-                try:
-                    if with_agents and agents.is_agent_tool(call["name"]):
-                        data, record["agent_tool_calls"], made, cards = agents.call(
-                            db, group_id, user, call["name"], args, post, audience
-                        )
-                        result.proposals.extend(made)
-                        direct = (call["name"], data, made)
-                        result.confirmations.extend(cards)
-                    else:
-                        data = _run_tool(db, group_id, call["name"], args)
-                    err = False
-                except (ValueError, ApiError, TypeError) as e:
-                    data, err = {"error": str(e)}, True
-                for r in data.get("results", []) + ([data] if "item_id" in data else []):
-                    r["ref"] = refs.setdefault(
-                        r["item_id"], len(refs) + 1
-                    )  # LLM 이 [ref] 로 인용한다
-                    if r["item_id"] not in seen:
-                        seen.add(r["item_id"])
-                        result.sources.append(_source(r, r["ref"]))
-                outputs.append(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": call["id"],
-                        "content": json.dumps(data, ensure_ascii=False),
-                        "is_error": err,
-                    }
-                )
-            if _direct_reply_ready(calls, result, direct, err):
-                result.answer = _direct_text(
-                    direct
-                )  # 에이전트의 답을 그대로(메인 모델 호출 1번 절약)
-                break
-            messages.append({"role": "user", "content": outputs})
+        rag_graph.run_chat(run, to_langchain_messages(build_messages(question, history)))
     except (httpx.HTTPError, ValueError, KeyError):
         return _fallback(db, group_id, question)
+    result.answer = run.answer
     if not result.answer:
         return _fallback(db, group_id, question)
     # 검색에 걸렸어도 답에 쓰지 않은 기록은 출처에서 뺀다(제목이나 [번호]가 답에 나온 것만). 하나도 없으면 전부 둔다.
