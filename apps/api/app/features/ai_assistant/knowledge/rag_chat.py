@@ -112,7 +112,7 @@ def _post(body: dict) -> dict:
 
 def _run_tool(db: Session, group_id: str, name: str, args: dict) -> dict:
     if name == "search_knowledge":
-        allowed = {"query", "top_k", "kind_label", "date_from", "date_to"}
+        allowed = {"query", "top_k", "kind_label", "date_from", "date_to", "member"}
         return tools.search_knowledge(
             db,
             group_id,
@@ -239,7 +239,11 @@ def _handle_calls(
             if r["item_id"] not in seen:
                 seen.add(r["item_id"])
                 result.sources.append(_source(r, r["ref"]))
-        outputs.append((call["id"], json.dumps(privacy.to_model(data), ensure_ascii=False), err))
+        try:
+            shown = privacy.to_model(data)
+        except (ValueError, TypeError):
+            raise PrivacyUnavailable() from None  # 가릴 수 없는 결과는 모델에 보내지 않고 503 으로 끝낸다(원문을 남기지 않는다)
+        outputs.append((call["id"], json.dumps(shown, ensure_ascii=False), err))
     if _direct_reply_ready(calls, result, direct, err):
         return rag_graph.ToolRound(
             outputs, _direct_text(direct)
@@ -366,20 +370,26 @@ def ask_guarded(
         return reply
 
     def call() -> tuple[dict, _Usage]:
-        with ai_guard.tally_scope(
-            used
-        ):  # 관문 없이 도는 일정 에이전트의 모델 호출도 이 질문 하나로 센다
-            box.append(
-                ask(
-                    db,
-                    group_id,
-                    question,
-                    post=counting,
-                    history=history,
-                    user=user,
-                    audience=audience,
+        try:
+            with ai_guard.tally_scope(
+                used
+            ):  # 관문 없이 도는 일정 에이전트의 모델 호출도 이 질문 하나로 센다
+                box.append(
+                    ask(
+                        db,
+                        group_id,
+                        question,
+                        post=counting,
+                        history=history,
+                        user=user,
+                        audience=audience,
+                    )
                 )
-            )
+        except ApiError as exc:
+            exc.calls = used[
+                "calls"
+            ]  # 개인정보 보호 503 처럼 호출 도중 난 오류: 그때까지 부른 횟수만 센다(0 이면 한도를 쓰지 않는다)
+            raise
         if failed:  # 외부 호출이 실패했는데 fallback 을 성공으로 세지 않는다 → 503 llm_failed + 기록 status="error"
             error = llm.LLMUnavailable(f"AI 호출에 실패했어요 ({type(failed[0]).__name__})")
             error.calls = max(1, used["calls"])  # 실패한 호출도 한도에 센다

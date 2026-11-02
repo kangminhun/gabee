@@ -1986,9 +1986,6 @@ def test_tab_agent_does_not_send_real_member_names(api, fake):
     )
 
 
-_DEFECT_test_assistant_chat_masks_user_text_before_sending = "개인정보 가명화 미적용: /ai-assistant/chat 사용자 문장·앞 대화(history)는 rag_chat.ask 가 가공 없이 LLM 으로 보낸다(탭 에이전트·일정 에이전트는 mask_text 를 적용하지만 메인 채팅은 아님). 권장: agent_guard.prepare 와 같은 마스킹을 ask_guarded 앞에 적용."
-
-
 def test_assistant_chat_masks_user_text_before_sending(api, fake):
     fam = new_family(api, "메인문장", "MAINQ")
     _enable_ai(api, fam)
@@ -2002,11 +1999,8 @@ def test_assistant_chat_masks_user_text_before_sending(api, fake):
     )
     assert r.status_code == 200
     assert len(fake.anthropic) == 1
-    known_defect(
-        _no_raw(fake.anthropic[0].text, (PHONE, EMAIL, RRN, "4539 1488", "1488 0343")),
-        _DEFECT_test_assistant_chat_masks_user_text_before_sending,
-        strict=False,
-    )
+    # 메인 채팅은 질문·앞 대화를 가명화 게이트웨이로 가려서 모델에 보낸다(rag_privacy.ChatPrivacy, 2026-11-02 연결)
+    _assert_no_raw(fake.anthropic[0].text, raw=(PHONE, EMAIL, RRN, "4539 1488", "1488 0343"))
 
 
 def _knowledge_family(
@@ -2036,17 +2030,13 @@ def _doc_llm_text(api, fake, fam: Family, item: str, route: str) -> str:
     return " ".join(c.text for c in fake.anthropic)
 
 
-_DEFECT_test_knowledge_items_api_body_is_masked_before_llm = "[높음] 개인정보 원문 외부 전송: POST /ai-assistant/knowledge/items(service.ingest)는 본문을 가리지 않고 저장한다(가리기는 파일 업로드 전처리와 PATCH(update_item)에서만). 그 문서를 요약·질문·채팅 검색 도구로 쓰면 주민번호·전화·이메일 원문이 Claude 로 나간다. 권장: ingest() 에서 masking.mask_text(body, sensitive_kind(body)) 적용(또는 이 API 를 내부 전용으로 제한)."
-
-
 @pytest.mark.parametrize("route", ["chat-tool"])
 def test_knowledge_items_api_body_is_masked_before_llm(api, fake, route):
+    """POST /knowledge/items 는 본문을 가리지 않고 저장하지만, 메인 채팅이 도구 결과를 가명화 게이트웨이로 가려서 모델에 보낸다
+    (rag_privacy.ChatPrivacy.to_model, 2026-11-02 연결. 그 전에는 주민번호·전화·이메일 원문이 Claude 로 나가는 알려진 결함이었다)."""
     fam, item = _knowledge_family(api, f"문서원문{route[:2]}", f"KRAW{route.upper()[:3]}")
     text = _doc_llm_text(api, fake, fam, item, route)
-    known_defect(
-        _no_raw(text, (RRN, PHONE, EMAIL)),
-        _DEFECT_test_knowledge_items_api_body_is_masked_before_llm,
-    )
+    _assert_no_raw(text, raw=(RRN, PHONE, EMAIL))
 
 
 @pytest.mark.parametrize("route", ["chat-tool"])
