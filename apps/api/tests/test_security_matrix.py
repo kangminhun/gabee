@@ -1670,12 +1670,12 @@ def test_ai_on_family_cannot_feed_other_familys_documents_to_llm(api, fake, worl
 # ---- (d) 관문을 거치지 않는 외부 호출 지점 점검
 # 앱 코드에서 외부로 요청을 보내거나 LLM 래퍼를 직접 쓰는 파일과, 그 파일이 어떤 관문 아래에 있는지.
 OUTBOUND_FILES = {
-    "shared/llm/client.py": "Anthropic 래퍼(호출하는 쪽이 ai_guard.run 으로 감싼다)",
-    "shared/llm/agent.py": "Anthropic 에이전트 래퍼(agent_guard.run_turn / rag_chat.ask_guarded 로 감싼다)",
+    # Anthropic 호출은 이 한 곳뿐이다. client(글 답·구조화 출력)·agent(탭 에이전트)·rag_chat(메인 채팅)이 모두 이 함수를 거치고,
+    # 호출하는 쪽이 ai_guard.run / agent_guard.run_turn / rag_chat.ask_guarded 로 감싼다(docs/adr/0010-llm-transport.md)
+    "shared/llm/transport.py": "Anthropic 호출의 유일한 곳(호출하는 쪽이 관문으로 감싼다)",
     "shared/llm/jev.py": "Jev(TypeSafe) 외부 서비스 래퍼 — 아래 xfail 참고",
     "features/family_group/social_providers.py": "소셜 로그인 공급자 서버 호출(AI 아님, 로그인 전용)",
     "shared/mailer.py": "인증·비밀번호 재설정 메일 SMTP 발송(AI 아님)",
-    "features/ai_assistant/knowledge/rag_chat.py": "Anthropic 도구 루프(ask_guarded 가 ai_guard.run 으로 감싼다)",
 }
 LLM_CALLER_FILES = {
     "features/family_chat/ai_service.py": "ai_guard.run",

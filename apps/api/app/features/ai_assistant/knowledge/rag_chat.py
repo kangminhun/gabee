@@ -17,7 +17,8 @@ from app.shared import ai_guard
 from app.shared.config import settings
 from app.shared.errors import ApiError
 from app.shared.llm import client as llm
-from app.shared.llm.client import API_URL, API_VERSION
+from app.shared.llm import transport
+from app.shared.llm.agent import build_messages
 
 from .. import (
     agents,
@@ -102,10 +103,8 @@ class AskResult:
 
 
 def _post(body: dict) -> dict:
-    headers = {"x-api-key": settings.anthropic_api_key, "anthropic-version": API_VERSION}
-    res = httpx.post(API_URL, json=body, headers=headers, timeout=60.0)
-    res.raise_for_status()
-    return res.json()
+    """메인 채팅의 호출: 다시 시도하지 않는다(호출 수를 한도에 세므로 몰래 늘리지 않는다). 시험은 이 이름을 가짜로 바꾼다."""
+    return transport.post_messages(body, timeout=60.0, retry=False)
 
 
 def _run_tool(db: Session, group_id: str, name: str, args: dict) -> dict:
@@ -190,24 +189,6 @@ def _fallback(db: Session, group_id: str, question: str) -> AskResult:
     )
 
 
-def _messages(question: str, history: list[dict] | None) -> list[dict]:
-    """앞 대화를 LLM 형식으로 바꾼다(user 로 시작하고 user/assistant 가 번갈아 나오게 맞춘다)."""
-    out: list[dict] = []
-    for turn in (history or [])[-10:]:
-        role, text = turn["role"], turn["text"].strip()
-        if not text or (not out and role != "user"):
-            continue
-        if out and out[-1]["role"] == role:
-            out[-1]["content"] += "\n" + text
-        else:
-            out.append({"role": role, "content": text})
-    if out and out[-1]["role"] == "user":
-        out[-1]["content"] += "\n" + question
-    else:
-        out.append({"role": "user", "content": question})
-    return out
-
-
 def ask(
     db: Session,
     group_id: str,
@@ -225,7 +206,7 @@ def ask(
         if not settings.anthropic_api_key:
             return _fallback(db, group_id, question)
         post = _post
-    messages = _messages(question, history)
+    messages = build_messages(question, history)
     # 가족 그룹이 AI 를 켠 경우에만 정산·돌봄 에이전트에게 물을 수 있다(가계·위치가 담당 에이전트를 거쳐 외부로 나가므로)
     with_agents = user is not None and ai_guard.is_enabled(db, group_id)
     result = AskResult("", "ai")
@@ -350,9 +331,9 @@ def ask_guarded(
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             failed.append(exc)
             raise
-        usage = reply.get("usage") or {}
-        used["in"] += int(usage.get("input_tokens") or 0)
-        used["out"] += int(usage.get("output_tokens") or 0)
+        tokens_in, tokens_out = transport.usage_of(reply)
+        used["in"] += tokens_in
+        used["out"] += tokens_out
         used["model"] = str(reply.get("model") or used["model"])
         return reply
 
