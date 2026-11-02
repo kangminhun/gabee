@@ -27,7 +27,7 @@ test("지원 범위 밖 날짜는 null 이다", () => {
 test("달력 칸 글: 음력 1일만 나온다", () => {
   assert.equal(firstDayLabel("2026-02-17"), "1.1");
   assert.equal(firstDayLabel("2026-02-18"), null);
-  assert.equal(firstDayLabel(lunarToSolar(2025, 6, 1, true)), "윤6.1");
+  assert.equal(firstDayLabel(lunarToSolar(2025, 6, 1, true)), "윤 6.1");
 });
 
 test("양력 -> 음력 -> 양력이 되돌아온다", () => {

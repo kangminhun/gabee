@@ -40,12 +40,12 @@ export function lunarToSolar(year, month, day, leap = false) {
 }
 
 /**
- * 달력 칸에 쓰는 짧은 글: 음력 1일(초하루)만 "10.1", 윤달이면 "윤10.1". 다른 날은 null.
+ * 달력 칸에 쓰는 짧은 글: 음력 1일(초하루)만 "10.1", 윤달이면 "윤 10.1". 다른 날은 null.
  * @param {string} dateKey
  * @returns {string | null}
  */
 export function firstDayLabel(dateKey) {
   const l = solarToLunar(dateKey);
   if (!l || l.day !== 1) return null;
-  return `${l.leap ? "윤" : ""}${l.month}.1`;
+  return `${l.leap ? "윤 " : ""}${l.month}.1`;
 }
