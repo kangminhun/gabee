@@ -49,16 +49,18 @@ class Script:
 
 
 # ---------- 흐름
-def test_graph_has_the_two_nodes_and_the_expected_edges():
+def test_graph_has_the_expected_nodes_and_edges():
     graph = rag_graph.GRAPH.get_graph()
-    assert set(graph.nodes) == {"__start__", "model", "tools", "__end__"}
+    assert set(graph.nodes) == {"__start__", "mask", "model", "tools", "restore", "__end__"}
     edges = {(e.source, e.target) for e in graph.edges}
     assert edges == {
-        ("__start__", "model"),
+        ("__start__", "mask"),
+        ("mask", "model"),
         ("model", "tools"),
-        ("model", "__end__"),
+        ("model", "restore"),
         ("tools", "model"),
-        ("tools", "__end__"),
+        ("tools", "restore"),
+        ("restore", "__end__"),
     }
 
 
@@ -101,6 +103,62 @@ def test_tool_errors_are_marked_so_the_model_can_see_them():
     script.run()
     (result,) = script.bodies[1]["messages"][2]["content"]
     assert result["is_error"] is True and "없어요" in result["content"]
+
+
+# ---------- 가리기·되돌리기 훅
+def test_mask_is_applied_to_the_question_and_history_before_the_model_sees_them():
+    script = Script(_text("답"))
+    model = PostChatModel(post=script.post, llm_model="m")
+    run = rag_graph.Run(
+        model=model,
+        handle=script.handle,
+        max_steps=4,
+        mask=lambda text: text.replace("수진", "[P1]"),
+    )
+    rag_graph.run_chat(run, [HumanMessage(content="수진이 병원"), HumanMessage(content="수진 약")])
+    assert [m["content"] for m in script.bodies[0]["messages"]] == ["[P1]이 병원", "[P1] 약"]
+
+
+def test_restore_is_applied_to_the_models_final_answer_only():
+    script = Script(_text("[P1]에게 연락하세요"))
+    model = PostChatModel(post=script.post, llm_model="m")
+    run = rag_graph.Run(
+        model=model,
+        handle=script.handle,
+        max_steps=4,
+        restore=lambda text: text.replace("[P1]", "수진"),
+    )
+    rag_graph.run_chat(run, [HumanMessage(content="q")])
+    assert run.answer == "수진에게 연락하세요"
+    # 모델에게 가는 요청에는 되돌리기가 적용되지 않는다(이름표 그대로)
+    assert script.bodies[0]["messages"][0]["content"] == "q"
+
+
+def test_direct_answers_are_not_restored_because_they_are_real_text():
+    def outputs(calls):
+        return rag_graph.ToolRound([(calls[0]["id"], "{}", False)], direct_answer="[P1] 그대로")
+
+    seen = []
+    script = Script(
+        _calls(_tool_use(name="ask_care", args={"question": "q"})), tool_outputs=outputs
+    )
+    model = PostChatModel(post=script.post, llm_model="m")
+    run = rag_graph.Run(
+        model=model, handle=script.handle, max_steps=4, restore=lambda t: seen.append(t) or "바뀜"
+    )
+    rag_graph.run_chat(run, [HumanMessage(content="q")])
+    assert run.answer == "[P1] 그대로" and seen == []
+
+
+def test_restore_is_skipped_when_there_is_no_answer():
+    seen = []
+    script = Script(_calls(_tool_use()))  # 반복 상한까지 도구만 부른다
+    model = PostChatModel(post=script.post, llm_model="m")
+    run = rag_graph.Run(
+        model=model, handle=script.handle, max_steps=2, restore=lambda t: seen.append(t) or t
+    )
+    rag_graph.run_chat(run, [HumanMessage(content="q")])
+    assert run.answer == "" and seen == []
 
 
 # ---------- 직통 응답
