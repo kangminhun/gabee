@@ -150,8 +150,13 @@ def fake(_outbound) -> FakeHttp:
 
 
 # ====================================================================== openapi 열거
+_SPEC = app.openapi()
+# 이 파일의 시험은 '승인 대기 → 관리자 승인' 흐름을 전제로 쓰였다(서버 기본 자동 승인과 무관하게 고정)
+pytestmark = pytest.mark.usefixtures("approval_required_module")
+
+
 def _operations() -> list[tuple[str, str, dict]]:
-    spec = app.openapi()
+    spec = _SPEC
     ops = []
     for path, item in spec["paths"].items():
         for method, op in item.items():
@@ -209,6 +214,8 @@ NO_GROUP_OK = {
     # 위치 공유 동의는 사용자 본인 설정이다(그룹 데이터 아님)
     ("GET", "/care/location/consent"),
     ("PUT", "/care/location/consent"),
+    # 테스터 동의는 정식 계정(Bearer)의 본인 설정이다(그룹 데이터 아님, 레거시 토큰은 401)
+    ("PUT", "/family-group/auth/me/tester-consent"),
     # 알림함은 로그인한 본인의 알림만 다룬다. 가족이 없어도 빈 목록이며 그룹 id 를 요청에서 받지 않는다
     ("GET", "/notifications"),
     ("GET", "/notifications/unread-count"),
@@ -236,8 +243,20 @@ def _build_request(method: str, path: str, op: dict) -> tuple[str, dict]:
     if "multipart/form-data" in content:
         kwargs["files"] = {"file": ("a.txt", b"x", "text/plain")}
     elif "application/json" in content:
-        kwargs["json"] = {}
+        kwargs["json"] = _json_body(content["application/json"].get("schema", {}))
     return url, kwargs
+
+
+def _json_body(schema: dict) -> dict:
+    """필수 칸만 더미 값으로 채운 본문. 본문 검사(422)가 그룹 검사(400 no_group)보다 먼저 걸리지 않게 한다."""
+    ref = schema.get("$ref")
+    if ref:
+        schema = _SPEC["components"]["schemas"][ref.rsplit("/", 1)[-1]]
+    dummy = {"boolean": True, "integer": 1, "number": 1, "array": [], "object": {}}
+    props = schema.get("properties", {})
+    return {
+        name: dummy.get(props.get(name, {}).get("type"), "a") for name in schema.get("required", [])
+    }
 
 
 def _op_ids(ops):
