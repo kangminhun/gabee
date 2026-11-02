@@ -31,7 +31,10 @@ export default function FamilyTogetherScreen() {
     body = (
       <View style={styles.center}>
         <Text style={styles.emptyTitle}>가족을 먼저 만들어 주세요</Text>
-        <Button label="가족 만들기 · 참여하기" onPress={() => router.push("/family")} />
+        <View style={styles.actions}>
+          <Button label="가족 만들기" small icon="add-circle-outline" onPress={() => router.push("/family-create")} />
+          <Button label="초대 코드로 참여" small variant="secondary" icon="people-outline" onPress={() => router.push("/family-join")} />
+        </View>
       </View>
     );
   } else if (brief.status === "error") {
@@ -89,6 +92,7 @@ export default function FamilyTogetherScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
+  actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
   bar: { flexDirection: "row", alignItems: "center", paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.divider },
   barTitle: { ...font.cardTitle, color: colors.text, flex: 1 },
   content: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.sm },

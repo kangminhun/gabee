@@ -505,7 +505,10 @@ export default function ChatRoomScreen() {
       <Center>
         <Text style={styles.emptyTitle}>가족을 먼저 만들어 주세요</Text>
         <Text style={styles.emptyText}>가족을 만들거나 초대 코드로 참여하면 함께 대화할 수 있어요.</Text>
-        <Button label="가족 만들기 · 참여하기" onPress={() => router.push("/family")} />
+        <View style={styles.actions}>
+          <Button label="가족 만들기" small icon="add-circle-outline" onPress={() => router.push("/family-create")} />
+          <Button label="초대 코드로 참여" small variant="secondary" icon="people-outline" onPress={() => router.push("/family-join")} />
+        </View>
       </Center>
     );
   } else if (info.status === "error") {
@@ -669,6 +672,7 @@ export default function ChatRoomScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
+  actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
   flex: { flex: 1 },
   bar: {
     flexDirection: "row",
