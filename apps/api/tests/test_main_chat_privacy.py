@@ -604,6 +604,21 @@ def test_floor_or_unit_number_after_an_address_is_masked(ask, raw):
     assert "301호" not in all_text(model.bodies)
 
 
+# 2026-11 전화번호 변형 보강으로 해결된 것(옛 "알려진 한계")
+@pytest.mark.parametrize(
+    ("question", "needle"),
+    [
+        ("연락처가 5550-0111 이에요", "55500111"),
+        ("전화는 공일공 오오오공 공일일이 입니다", "공일공오오오공공일일이"),
+    ],
+    ids=["phone_8digits_with_context", "phone_hangul_digits"],
+)
+def test_phone_variants_are_masked(ask, question, needle):
+    model = FakeModel(text("네"))
+    ask(question, model)
+    assert needle not in re.sub(r"\s", "", all_text(model.bodies)).replace("-", "").replace(".", "")
+
+
 # ---------- 알려진 한계 표(탐지기가 원래 놓치는 것). 통과(XPASS)하면 알림이 되도록 strict=False
 def _limit(case_id, reason, question, needle):
     return pytest.param(
@@ -615,15 +630,6 @@ def _limit(case_id, reason, question, needle):
 
 
 KNOWN_LIMITS = [
-    _limit(
-        "phone_8digits_without_010", "010 없는 8자리 번호", "연락처가 5550-0111 이에요", "55500111"
-    ),
-    _limit(
-        "phone_hangul_digits",
-        "한글 숫자 전화",
-        "전화는 공일공 오오오공 공일일이 입니다",
-        "공일공오오오공공일일이",
-    ),
     _limit(
         "phone_spaced_digits",
         "숫자 중간 공백",

@@ -38,6 +38,38 @@ def test_phone_negative(text):
     assert Kind.PHONE not in kinds(text)
 
 
+# 변형 꼴(2026-11 문서체 측정에서 놓치던 것)
+@pytest.mark.parametrize(
+    "number",
+    [
+        "공일공일이삼사오육칠팔", "공일공 일이삼사 오육칠팔", "공일공-일이삼사-오육칠팔", "영일영구팔칠육오사삼이",
+        "821012345678", "010-1234-56 78", "010 1234 56 78",
+    ],
+)  # fmt: skip
+def test_phone_variants_are_found(number):
+    assert found(f"번호는 {number} 이야") == [(Kind.PHONE, number)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["전화 1234-5678 로 주세요", "연락처: 12345678", "문의 4321 8765", "휴대폰 번호 5678-1234"],
+)
+def test_eight_digits_after_phone_context_is_phone(text):
+    assert Kind.PHONE in kinds(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "주문번호 1234-5678", "합계 12345678원", "20261103 에 만나", "주문 1234 5678 접수", "승인번호 12345678",
+        "금액 1234-5678원 결제", "운송장 821012345678", "사업자등록번호 1234-5678", "번호표 12345678번",
+        "재고 12345678", "일이삼사오육칠팔구 순서대로", "전화 20261103",
+    ],
+)  # fmt: skip
+def test_phone_variants_do_not_flag_order_numbers_amounts_or_dates(text):
+    assert Kind.PHONE not in kinds(text)
+
+
 def test_phone_not_part_of_longer_digits():
     assert Kind.PHONE not in kinds("번호 010123456789012 야")
 
