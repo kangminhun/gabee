@@ -77,20 +77,27 @@
 - 개발용(`__DEV__` 에서만, 편집 화면 하단): "예시 데이터 채우기"는 서버에 예시 습관(`DEV_SAMPLE_ITEMS`, 같은 이름은 건너뜀)을 만들고 온보딩 완료 표시를 남긴다. "데일리 체크 초기화"는 내 습관을 모두 지우고(`DELETE`) 온보딩 표시를 끄며(`settings.onboarded=false`) 이 폰의 가족 탭 순서를 지운다. 받은 응원은 서버에서 지울 수 없어 그대로 남는다. 가상 가족(엄마·아빠·아들·딸·할머니)은 개발 빌드에서 실제 가족이 없을 때만 탭에 덧붙고(`withDevFamily`), 읽기 전용 mock(`FAMILY_ITEMS_MOCK`)으로 보인다. 가상 가족 탭에서는 응원 보내기·전화 버튼을 숨기고 "개발용 가상 가족이에요(서버 데이터가 아니에요)"를 보인다.
 
 ## 데일리 체크 서버(스키마·API)
-- 상태: 서버 구현 완료, 앱 연동 완료(아래 "데일리 체크 앱 연동"). 테이블 `events_check_items`·`events_check_cheers`·`events_check_settings`(db.md 참고, 리비전 `063b754e4c89`). 체크 테이블만 따로 점검하는 하위 기능 `schedule_check` 이라, 준비 안 된 DB 에서는 `/schedule/check/...` 만 503 이고 일정의 나머지는 그대로다.
-- 공통: 모든 API 는 로그인과 현재 가족 그룹이 필요하다. 날짜는 요청에 받지 않는다. "오늘"과 "지금"은 서버 시계의 한국 시간이다. 습관·응원은 사람(`user_id`)에게 묶여 그룹 열이 없다. 내 습관 목록·수정·삭제·순서·기록과 응원 목록·고마워·닫기는 사람 기준이고, 가족 판단(누가 구성원인가)은 `group_members` 로 요청자의 현재 그룹을 기준으로 한다.
+- 상태: 서버 구현 완료, 앱 연동 완료(아래 "데일리 체크 앱 연동"). 날짜별 기록·메모·소프트 삭제로 구조를 바꾸는 중(브랜치 `feat/hellobk-schedule-check-log`, 아래 "날짜별 기록과 메모"). 테이블 `events_check_items`·`events_check_logs`·`events_check_cheers`·`events_check_settings`(db.md 참고, 리비전 `063b754e4c89`, `11498574b1ed`). 체크 테이블만 따로 점검하는 하위 기능 `schedule_check` 이라, 준비 안 된 DB 에서는 `/schedule/check/...` 만 503 이고 일정의 나머지는 그대로다.
+- 공통: 모든 API 는 로그인과 현재 가족 그룹이 필요하다. 날짜는 기록·조회 API 가 선택으로 받을 수 있고(`date`, 없으면 오늘), "오늘"과 "지금"은 서버 시계의 한국 시간이다. 습관·응원은 사람(`user_id`)에게 묶여 그룹 열이 없다. 내 습관 목록·수정·삭제·순서·기록과 응원 목록·고마워·닫기는 사람 기준이고, 가족 판단(누가 구성원인가)은 `group_members` 로 요청자의 현재 그룹을 기준으로 한다.
 - API (prefix `/schedule/check`):
-  - 내 습관: `GET /items`, `POST /items`(201), `PUT /items/order`(`{ids}` 전체 순서, 누락·중복·남의 id 는 400), `PUT /items/{id}`, `DELETE /items/{id}`(행을 지운다, 204), `PUT /items/{id}/entry`(체크 습관 `{done}`, 횟수 습관 `{count}` 절대값)
+  - 내 습관: `GET /items?date=`(그 날짜의 습관과 기록, 지워진 습관은 안 나옴), `POST /items`(201), `PUT /items/order`(`{ids}` 지워지지 않은 습관 전체 순서, 누락·중복·남의 id 는 400), `PUT /items/{id}`, `DELETE /items/{id}`(소프트 삭제 `deleted_at`, 지난 기록은 남긴다, 204), `PUT /items/{id}/entry`(체크 습관 `{done}`, 횟수 습관 `{count}` 절대값, 선택 `date`), `PUT /items/{id}/note`(`{note, note_shared}`, 선택 `date`, 빈 문자열이나 null 이면 메모를 지운다)
   - 가족: `GET /members/summary`(구성원별 `[오늘 해당하는 가족에게 보이는 습관 수, 그중 완료 수]`), `GET /members/{user_id}/today`(가족에게 보이는 습관 중 오늘 요일에 해당하는 것, 같은 가족이 아니면 404)
   - 응원: `POST /cheers`(201, `to_user_id`·`kind` 1~3·`message` 1~100자·`chat_left`), `GET /cheers?direction=received|sent`(기본 received, 닫은 카드도 `closed` 로 표시), `PUT /cheers/{id}/thanked`, `PUT /cheers/{id}/closed`(둘 다 본문 없음, 받은 사람만, 처음 한 번만 시각을 남기고 되돌림 없음)
   - 설정: `GET /settings`, `PUT /settings`(`{onboarded}`)
-- 오늘 기록 규칙:
-  - 오늘 유효성: `confirmed_at` 의 한국 날짜가 오늘일 때만 done·count·confirmed 를 보인다. 날짜가 지나면 DB 값은 두고 응답에서 미완료·0·거짓으로 계산한다(초기화 작업 없음).
-  - 체크 습관: 체크하면 done·confirmed 참, confirmed_at 지금. 해제하면 거짓과 NULL. 다시 체크하면 confirmed_at 을 지금으로 한다.
-  - 횟수 습관: 절대값 count(0 이상, 상한 9999, 목표 초과 허용)를 저장하고 confirmed 는 `count >= goal`, confirmed_at 은 지금. count 가 0 이면 confirmed_at NULL·confirmed 거짓. 목표 없는 횟수 습관은 만들 수 없다(400).
+- 날짜별 기록과 메모 규칙(브랜치 `feat/hellobk-schedule-check-log`):
+  - 저장: 습관 하루에 `events_check_logs` 한 줄. 줄은 그날 처음 체크·횟수·메모를 남길 때 만들고 자정에 미리 만들지 않는다. 기록이 없는 날은 줄이 없다. 체크를 비우거나 초기화하는 일은 없다(새 날은 그날 줄이 아직 없어서 비어 보일 뿐이다).
+  - 날짜: `date` 는 오늘(한국 시간)부터 7일 전까지만 쓸 수 있다. 미래와 그보다 오래된 날짜, 습관을 만든 날(한국 날짜)보다 앞선 날짜는 400. 반복 요일이 아닌 날도 기록할 수 있다(반복 요일은 그날 목록에 나올지에만 쓴다).
+  - 체크 습관: 체크하면 done·confirmed 참, confirmed_at 지금. 해제하면 done·confirmed 거짓, confirmed_at NULL(줄과 created_at 은 남긴다). 다시 체크하면 confirmed_at 을 지금으로 한다.
+  - 횟수 습관: 절대값 count(0 이상, 상한 9999, 목표 초과 허용)를 저장하고 그날의 goal 스냅샷을 남긴다. confirmed 는 `count >= goal`. 목표에 처음 닿을 때 confirmed_at 을 지금으로 하고, 완료 상태에서 더 올려도 바꾸지 않으며, 목표 아래로 내려가면 confirmed 거짓·confirmed_at NULL. 목표 없는 횟수 습관은 만들 수 없다(400).
+  - 메모: `note` 는 서버 100자(앱 입력은 50자), 지우기 전까지 그 날짜 줄에 남는다. `note_shared` 는 그 메모를 가족에게 보일지(기본 거짓). 메모만 쓴 줄은 done·count NULL, confirmed 거짓, confirmed_at NULL.
+  - 세부: 기록 날짜는 오늘 포함 오늘부터 7일 전까지(8일)이다. 이미 체크된 줄에 체크를 다시 보내도 처음 체크한 시각을 유지한다. 횟수 습관의 목표를 바꿔 오늘 줄이 새로 완료가 되면 완료 시각을 지금으로 찍는다.
+  - 지난 날 기록도 confirmed_at 은 실제로 기록한 시각이라 나중에 채운 것이 그대로 드러난다(별도 표시 없음). created_at 은 줄이 처음 생긴 시각이다.
   - kind 와 맞지 않는 필드(체크 습관에 count, 횟수 습관에 done 등)는 400. 체크 습관에 목표·단위를 두면 400.
-  - 목표를 바꾸면 오늘 count 는 그대로 두고 confirmed 만 다시 계산한다. kind 를 바꾸면 오늘 기록을 초기화한다.
+  - 목표를 바꾸면 오늘 줄의 goal 스냅샷과 confirmed 만 다시 계산하고 지난 줄은 그대로 둔다. kind 를 바꾸면 오늘 줄의 done·count·confirmed·confirmed_at·goal 을 비우고 메모는 둔다(지난 줄은 그대로).
   - 반복 요일은 월~일 1/0 7자리이고 하루 이상 켜야 한다(그 밖의 요일이 꺼진 습관은 그 요일에 목록에 안 나온다).
+  - 습관 `updated_at`: 이름·방식(kind)·목표·단위·반복 요일·공개·알림을 실제로 다른 값으로 바꿀 때 갱신한다(반복 요일이면 `repeat_updated_at` 도 같이). 순서만 바꾸는 `PUT /items/order` 와 소프트 삭제, 같은 값 저장은 갱신하지 않는다. 습관 이름은 지난 날 기록에도 지금 이름으로 보인다(이름 스냅샷은 두지 않는다).
+  - 반복 요일을 바꾸면 바꾼 날(서버 오늘)부터 새 요일이 적용된다(어느 날짜 화면에서 수정했는지와 상관없고 날짜를 받지 않는다). `repeat_days` 를 새 값으로 덮어쓰고, 값이 현재와 다를 때만 `repeat_updated_at` 을 지금으로 한다(이름·공개·순서 변경은 건드리지 않는다). 예전 요일은 따로 기억하지 않는다. 날짜 d 의 `applies`: `repeat_updated_at` 이 없거나 d 가 그 날짜(한국) 이후이면 현재 `repeat_days` 의 해당 요일, d 가 그보다 앞이면 그 날짜에 기록 줄이 있는 습관만 참이다(예전 요일을 모르므로 기록 없는 날은 나중에 채울 수 없다). 습관을 만든 날(한국)보다 앞선 날짜는 언제나 거짓이다(그 날은 기록도 400). `GET /items?date=` 의 각 습관에 `applies` 를 담고 화면 목록은 `applies` 가 참인 습관만 나온다. 서버는 반복 요일이 아닌 날의 기록도 받는다. 걸러내는 것은 앱이다(편집 화면은 모든 습관을 쓴다).
+  - 가족 조회: 오늘 줄만 읽는다. `note` 는 습관의 `shared` 와 그 줄의 `note_shared` 가 둘 다 참일 때만 담는다.
 - 가족·응원 규칙: 가족 조회(`/members/{user_id}/today`)는 대상이 요청자의 현재 그룹 구성원일 때만 보여 주고 아니면 404. 담는 것은 `shared` 가 참인 습관뿐이다(꺼진 습관은 이름도 안 담는다). `/members/summary` 는 현재 그룹 구성원 전원(본인 포함)을 돌려준다. 응원 보내기는 받는 사람이 현재 그룹 구성원이어야 하고 자기 자신에게는 안 된다(아니면 404·400). 고마워·닫기는 받은 사람만 하며 보내면 끝이다(취소 없음, 다시 보내도 처음 시각을 지킨다, 보낸 사람·제3자는 404). 응원 횟수 제한은 아직 없다.
 - 아직 안 한 것: 알림(`notify` 는 저장만), 가족 대화방 연동(`chat_left` 는 저장만), 푸시, 가족 전화번호를 서버에 두는 것(전화는 번호 없이 키패드를 연다).
 
