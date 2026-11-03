@@ -99,6 +99,23 @@ def test_match_member_by_name_alias_or_given_name():
     assert fn.match_member([A, Member("x", "이민훈")], "민훈") == ["aaaa1111", "x"]
 
 
+def test_suggest_members_offers_names_one_character_off_but_never_picks_one():
+    # 질문의 오타('민혼')는 필터로 쓰지 않고(match_member 는 []), 안내에 비슷한 가족만 알려 준다
+    assert fn.match_member([A, B, C], "민혼") == []
+    assert fn.suggest_members([A, B, C], "민혼") == [
+        "강민훈",
+        "강민수",
+    ]  # 민훈·민수 둘 다 한 글자 차이
+    assert fn.suggest_members([A, B, C], "강민혼") == [
+        "강민훈",
+        "강민수",
+    ]  # 강민수와도 한 글자 차이
+    assert fn.suggest_members([A, B, C], "강만훈") == ["강민훈"]
+    assert fn.suggest_members([A, B, C], "수짐") == ["수진"]  # 표시 이름(C 는 '수진')으로 보여 준다
+    assert fn.suggest_members([A, B, C], "박없음") == []
+    assert fn.suggest_members([A, B, C], "") == [] and fn.suggest_members([A, B, C], "훈") == []
+
+
 # ---------- 가리기보다 먼저 ----------
 
 
@@ -226,6 +243,11 @@ def test_tools_restore_names_and_filter_by_member(client, clan, pipeline):
             db, gid, "확인서", member="박없음"
         )  # 조용히 무시하지 않는다
         assert nobody["results"] == [] and "찾지 못했어요" in nobody["note"]
+        assert "비슷한 이름" not in nobody["note"] and "이름이나 별칭" in nobody["note"]
+
+        typo = tools.search_knowledge(db, gid, "확인서", member="민혼")  # OCR·오타 후보를 알려 준다
+        assert typo["results"] == [] and "찾지 못했어요" in typo["note"]
+        assert "비슷한 이름의 가족" in typo["note"] and "강민훈" in typo["note"]
 
         full = tools.get_item(db, gid, d1)
         assert "[가족:" not in full["title"] + full["text"] and full["family"] == ["강민훈"]

@@ -178,3 +178,28 @@ def match_member(members: list[Member], query: str) -> list[str]:
             if q == s or q == _given_alias(s):
                 found.setdefault(m.user_id, None)
     return list(found)
+
+
+def _within_one_edit(a: str, b: str) -> bool:
+    """두 글자열이 한 글자 바꿈·넣음·뺌 이내로 같은가('민혼' ~ '민훈')."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b, strict=True)) == 1
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+def suggest_members(members: list[Member], query: str) -> list[str]:
+    """찾지 못한 이름과 한 글자 차이인 구성원의 보이는 이름(오타 후보). 자동으로 같은 사람이라 정하지 않고 안내에만 쓴다."""
+    q = " ".join((query or "").split())
+    if len(q) < 2:
+        return []
+    found: list[str] = []
+    for m in members:
+        cands = set(m.spellings) | {a for a in map(_given_alias, m.spellings) if a}
+        if any(len(c) >= 2 and _within_one_edit(q, c) for c in cands) and m.shown not in found:
+            found.append(m.shown)
+    return found

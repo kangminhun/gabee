@@ -81,9 +81,15 @@ def search_knowledge(
     if member and member.strip():
         wanted = family_names.match_member(members, member)
         if not wanted:
+            near = family_names.suggest_members(members, member)
+            hint = (
+                f" 비슷한 이름의 가족: {', '.join(near)}. 이 이름이 맞는지 사용자 말과 비교해 다시 찾아보세요."
+                if near
+                else " 가족 구성원의 이름이나 별칭으로 다시 찾아보세요."
+            )
             return {
                 "results": [],
-                "note": f"'{member.strip()}' 이름의 가족 구성원을 찾지 못했어요. 가족 구성원의 이름이나 별칭으로 다시 찾아보세요.",
+                "note": f"'{member.strip()}' 이름의 가족 구성원을 찾지 못했어요." + hint,
             }
         if len(wanted) > 1:
             notes.append(

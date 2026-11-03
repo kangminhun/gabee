@@ -608,6 +608,17 @@ def test_floor_or_unit_number_after_an_address_is_masked(ask, raw):
     assert "301호" not in all_text(model.bodies)
 
 
+# 질문의 이름 오타 안내(비슷한 가족 이름)가 모델로 갈 때도 실명이 이름표로 바뀐다
+def test_member_typo_hint_names_are_masked_before_reaching_the_model(ask):
+    model = FakeModel(
+        calls(use("search_knowledge", {"query": "진료", "member": "박지혼"})), text("끝")
+    )
+    ask("지혼이 진료 언제였지", model)
+    second = json.dumps(model.bodies[1], ensure_ascii=False)
+    assert "비슷한 이름의 가족" in second  # 후보 안내는 모델에 간다
+    assert "박지훈" not in second and "박지후" not in second  # 실명은 안 간다
+
+
 # 2026-11 전화번호 변형 보강으로 해결된 것(옛 "알려진 한계")
 @pytest.mark.parametrize(
     ("question", "needle"),
