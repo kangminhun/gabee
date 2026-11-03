@@ -469,6 +469,14 @@ def test_l_request_body_shape_is_unchanged(ask):
     assert set(second[2]["content"][0]) == {"type", "tool_use_id", "content", "is_error"}
 
 
+def test_l_privacy_note_tells_the_model_not_to_explain_the_masking():
+    # 모델이 "이름표로만 받을 수 있어서 확인할 수 없다"고 사용자에게 설명하던 문제(2026-11-03 폰 시험)
+    assert "설명하거나 언급하지" in PRIVACY_NOTE
+    assert "알 수 없다고 안내" not in PRIVACY_NOTE
+    for must in ("[PERSON_1]", "글자 그대로 복사", "이름표를 그대로 넘기세요"):
+        assert must in PRIVACY_NOTE  # 기존 지침(이름표 복사·에이전트에 그대로 넘김)은 그대로
+
+
 def test_l_tools_include_agents_only_when_a_user_is_given(ask):
     plain, with_agents = FakeModel(text("a")), FakeModel(text("b"))
     ask("질문", plain)
