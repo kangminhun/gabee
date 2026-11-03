@@ -131,6 +131,18 @@ def _mask_phone_variants(text: str) -> str:
     return text
 
 
+def _mask_home_units(text: str) -> str:
+    """공용 탐지기가 찾은 주소 중 호수가 붙은 것(집 주소 꼴)만 가린다. 호수 없는 가게 주소는 남긴다."""
+    spans = [
+        s
+        for s in _detect_spans(text)
+        if s.kind == Kind.ADDRESS and re.search(r"\d\s?호", text[s.start : s.end])
+    ]
+    for s in reversed(spans):
+        text = text[: s.start] + "[주소 가림]" + text[s.end :]
+    return text
+
+
 def is_prescription(text: str) -> bool:
     """처방전 낱말이 두 가지 이상 보이면 처방전으로 본다(자동 분류 전 단계의 보수적 판단)."""
     flat = re.sub(r"\s+", "", text)
@@ -211,6 +223,7 @@ def mask_text(text: str, kind: Sensitive = "none", *, counts: Counter | None = N
         sub("address", _ADDRESS, lambda m: m.group(1) + "[주소 가림]")
         sub("address", _ADDRESS_INLINE, lambda m: m.group(1) + "[주소 가림]")
         sub("address", _RESIDENCE, "[주소 가림]")
+        text = _mask_home_units(text)
         return text
     if kind == "id_card":  # 카드번호 패턴보다 먼저: 면허번호(12자리)가 카드번호로 잘못 걸리지 않게
         sub("license", _DRIVER, "**-**-******-**")
@@ -244,6 +257,7 @@ def mask_text(text: str, kind: Sensitive = "none", *, counts: Counter | None = N
     sub("address", _ADDRESS, lambda m: m.group(1) + "[주소 가림]")
     sub("address", _ADDRESS_INLINE, lambda m: m.group(1) + "[주소 가림]")
     sub("address", _RESIDENCE, "[주소 가림]")
+    text = _mask_home_units(text)
     if kind == "prescription":
         sub("disease_code", _DISEASE, lambda m: m.group(1) + "[병명 코드 가림]")
         sub("license", _LICENSE, lambda m: m.group(1) + "*" * len(m.group(2)))

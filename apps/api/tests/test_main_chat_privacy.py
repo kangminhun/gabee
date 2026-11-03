@@ -590,10 +590,6 @@ def test_page_label_heading_is_masked_in_search_results(world, ask):
     assert "박지훈 이하늘 제주 일정" not in blob and "55500101" not in re.sub(r"[\s\-.]", "", blob)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="[버그: shared/privacy/detectors.py 주소] '3층 301호'·'도로명 77 301호' 처럼 동 없이 층/공백 뒤에 오는 호수는 가려지지 않고 남는다",
-)
 @pytest.mark.parametrize(
     "raw",
     ["서울 강남구 소나무로 152번길 9, 3층 301호", "마포구 다람쥐로 77 301호"],

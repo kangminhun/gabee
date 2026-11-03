@@ -381,7 +381,7 @@ def _detect_secret(text: str) -> list[Span]:
 # 주소
 # ---------------------------------------------------------------------------
 _UNIT_AFTER = (
-    r"(?!\s?(?:개|명|분|시|원|살|세|층|번째|번(?!지|길)|일|월|년|kg|km|cm|mm|%|회|대|마리|장|잔|병|"
+    r"(?![ \t]?(?:개|명|분|시|원|살|세|층|번째|번(?!지|길)|일|월|년|kg|km|cm|mm|%|회|대|마리|장|잔|병|"
     r"인분|시간|주|달|호선|퍼센트|코스|바퀴|정거장|단계|가(?![가-힣])))"
 )
 _ROAD_RE = re.compile(
@@ -422,6 +422,21 @@ def _region_before(text: str, pos: int) -> bool:
     return _REGION_BEFORE.search(text[max(0, pos - 12) : pos]) is not None
 
 
+# 도로명·지번 주소 바로 뒤에 붙는 (법정동) · 층 · 호수. 건물번호까지만 가리면 '5층 501호'가 남아 집을 특정한다.
+_UNIT_TAIL = re.compile(
+    r"(?:\s?\([가-힣0-9]{1,8}[동가리읍면]\))?"
+    r"(?:[\s,]{1,2}(?:지하\s?|B)?\d{1,3}층)?"
+    r"(?:[\s,]{1,2}(?:B|지하\s?)?\d{1,5}호(?!선))?"
+)
+
+
+def _extend_unit(text: str, span: Span) -> Span:
+    m = _UNIT_TAIL.match(text, span.end)
+    if not m or m.end() == span.end:
+        return span
+    return Span(span.kind, span.start, m.end(), span.score, span.source, span.canonical)
+
+
 def _detect_address(text: str) -> list[Span]:
     cands: list[Span] = []
     for m in _ROAD_RE.finditer(text):
@@ -456,6 +471,7 @@ def _detect_address(text: str) -> list[Span]:
         if any(d in _DISTRICT_STOP for d in districts) or text.startswith("난방", m.end()):
             continue  # '서울 대도시', '경기 신도시', '중구난방'
         cands.append(Span(Kind.ADDRESS, m.start(), m.end(), 0.6, "region"))
+    cands = [_extend_unit(text, c) if c.source in ("road", "jibun") else c for c in cands]
     return _merge_adjacent(text, cands)
 
 
