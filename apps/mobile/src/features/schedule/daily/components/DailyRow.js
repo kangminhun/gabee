@@ -6,8 +6,8 @@ import { colors, font } from "@/theme";
 import { ROW_HEIGHT, isCount, isDone, itemSubText } from "../logic";
 
 /**
- * 데일리 체크 항목 한 줄. 줄 높이는 ROW_HEIGHT 로 고정이다(끌기 계산과 맞춘다).
- * - 내 탭: 왼쪽에 손잡이(handle, SortableList 가 준다), 한 번 체크는 체크 버튼, 횟수 세기는 − 횟수 + 버튼.
+ * 데일리 체크 항목 한 줄. 줄 높이는 ROW_HEIGHT 로 고정이다.
+ * - 내 탭: 줄 왼쪽에 handle(길게 누른 줄의 점 세 개 표시, 평소에는 없음), 한 번 체크는 체크 버튼, 횟수 세기는 − 횟수 + 버튼.
  * - 가족 탭(family): 손잡이 없이 보기만 한다(완료·기록 없음·횟수 표시).
  * @param {{ item: object, entry?: object, family?: boolean, handle?: import("react").ReactNode,
  *   onCheck?: () => void, onStep?: (delta: number) => void }} props
@@ -31,23 +31,25 @@ export default function DailyRow({ item, entry, family = false, handle = null, o
 
       {family ? (
         count ? (
-          <View style={[styles.pill, styles.pillSoft]}>
-            <Text style={styles.pillText}>{`${entry?.count ?? 0}/${item.goal}`}</Text>
+          // 목표 달성이면 초록 칩 흰 글자, 아니면 노랑 칩(예: 5/8)
+          <View style={[styles.chip56, done ? styles.pillDone : styles.pillSoft]}>
+            <Text style={done ? styles.pillDoneText : styles.pillText}>{`${entry?.count ?? 0}/${item.goal}`}</Text>
           </View>
         ) : done ? (
-          <View style={[styles.pill, styles.pillDone]}>
+          <View style={[styles.chip56, styles.pillDone]}>
             <Text style={styles.pillDoneText}>완료</Text>
           </View>
         ) : (
-          <View style={[styles.pill, styles.pillEmpty]}>
-            <Text style={styles.pillEmptyText}>기록 없음</Text>
+          // 안 한 체크는 "3/8"과 같은 너비(56)의 노랑 칩에 "-"
+          <View style={[styles.chip56, styles.pillSoft]}>
+            <Text style={styles.pillText}>-</Text>
           </View>
         )
       ) : count ? (
         <View style={styles.stepGroup}>
           <Pressable
             onPress={() => onStep?.(-1)}
-            style={[styles.roundButton, styles.roundLine]}
+            style={[styles.roundButton, styles.minusLine]}
             accessibilityRole="button"
             accessibilityLabel={`${item.name} 한 번 빼기`}
           >
@@ -56,17 +58,17 @@ export default function DailyRow({ item, entry, family = false, handle = null, o
           <Text style={[styles.countText, done && styles.countDone]}>{`${entry?.count ?? 0}/${item.goal}`}</Text>
           <Pressable
             onPress={() => onStep?.(1)}
-            style={[styles.roundButton, styles.roundPeach]}
+            style={[styles.roundButton, styles.plusGreen]}
             accessibilityRole="button"
             accessibilityLabel={`${item.name} 한 번 더하기`}
           >
-            <Text style={styles.stepText}>+</Text>
+            <Text style={[styles.stepText, styles.plusText]}>+</Text>
           </Pressable>
         </View>
       ) : (
         <Pressable
           onPress={onCheck}
-          style={[styles.roundButton, done ? styles.checkDone : styles.roundLine]}
+          style={[styles.roundButton, done ? styles.checkDone : styles.checkLine]}
           accessibilityRole="button"
           accessibilityLabel={done ? `${item.name} 완료 취소` : `${item.name} 완료로 표시`}
           accessibilityState={{ checked: done }}
@@ -103,8 +105,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  roundLine: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background },
-  roundPeach: { backgroundColor: colors.peach },
+  // − 는 흰 바탕 1px 테두리(색 없음), + 는 초록 바탕에 초록 글자, 체크 원은 1.5px 테두리
+  // − 는 배경도 테두리도 없이 글자만(터치 영역 44 유지)
+  minusLine: { borderWidth: 0, backgroundColor: "transparent" },
+  plusGreen: { backgroundColor: colors.successSoft },
+  plusText: { color: colors.success, fontWeight: "700" },
+  checkLine: { borderWidth: 1.5, borderColor: colors.textMuted, backgroundColor: colors.card },
+  // 가족 탭의 읽기 전용 칩(완료 / 3/8 / -)은 모두 같은 폭 56, 같은 높이, 가운데 정렬(늘어나지 않게 좌우 패딩 0)
+  chip56: { width: 56, paddingHorizontal: 0, paddingVertical: 6, alignItems: "center", justifyContent: "center", borderRadius: 999 },
   checkDone: { backgroundColor: colors.success },
   stepGroup: { flexDirection: "row", alignItems: "center", gap: 6 },
   stepText: { fontSize: 20, color: colors.text, fontWeight: "700" },

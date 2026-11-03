@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SEED_ENTRIES, SEED_ITEMS } from "../src/features/schedule/daily/mock.js";
+import { FAMILY_PHONE_MOCK, SEED_ENTRIES, SEED_ITEMS, seedCheers } from "../src/features/schedule/daily/mock.js";
 import {
   ALL_DAYS,
   WEEKDAYS,
@@ -30,7 +30,6 @@ import {
   presetDays,
   progressOf,
   reorderTabs,
-  reorderVisibleItems,
   showTab,
   shiftOffset,
   stepGoalText,
@@ -39,6 +38,19 @@ import {
   validateItem,
   visibleTabIds,
   weekdayKeyOf,
+  CALL_ITEM_KEYWORD,
+  CHEER_KINDS,
+  CHEER_MESSAGES,
+  cheerKindLabel,
+  cheerSubtitle,
+  dateGroupLabel,
+  findCallItem,
+  groupCheersByDate,
+  onboardingChoices,
+  onboardingItem,
+  receivedTodayOf,
+  shiftDayKey,
+  talkingPoints,
 } from "../src/features/schedule/daily/logic.js";
 
 const ALL = ALL_DAYS;
@@ -143,14 +155,6 @@ test("보이는 자리 채우기: 숨은 줄은 제자리, 보이는 줄끼리�
   assert.deepEqual(placeVisible(["a", "x", "b"], ["a", "b"], ["b", "a"]), ["b", "x", "a"]);
 });
 
-test("내 항목 끌기: 오늘 보이는 항목끼리 옮기고 요일이 안 맞는 항목은 제자리다", () => {
-  const items = [{ id: "a" }, { id: "x" }, { id: "b" }, { id: "c" }];
-  const today = ["a", "b", "c"]; // x 는 오늘 없음
-  assert.deepEqual(reorderVisibleItems(items, today, 1, 0).map((i) => i.id), ["b", "x", "a", "c"]);
-  assert.deepEqual(reorderVisibleItems(items, today, 0, 2).map((i) => i.id), ["b", "x", "c", "a"]);
-  assert.deepEqual(reorderVisibleItems(items, today, 2, 1).map((i) => i.id), ["a", "x", "c", "b"]);
-});
-
 test("탭 끌기: 보이는 탭끼리 옮기고 숨긴 탭은 제자리다", () => {
   const tabs = { order: ["mom", "dad", "son"], hidden: ["dad"] };
   // 보이는 것은 mom, son. 첫째(mom)를 둘째 자리(son)로 옮기면 두 칸이 바뀐다
@@ -244,12 +248,18 @@ test("항목 모양 만들기: 요일은 월~일 순서, 한 번 체크는 목�
   assert.equal(once.type, "check");
 });
 
-test("반복 요일 글자: 매일 / 평일만 / 골라 쓴 요일", () => {
+test("반복 요일 글자: 매일 / 평일 / 주말 / 골라 쓴 요일 (만 없이)", () => {
   assert.equal(daysLabel(ALL), "매일");
-  assert.equal(daysLabel(WEEKDAYS), "평일만");
+  assert.equal(daysLabel(WEEKDAYS), "평일");
+  assert.equal(daysLabel(["sat", "sun"]), "주말");
   assert.equal(daysLabel(["mon", "wed", "fri"]), "월·수·금");
-  assert.equal(itemDescription(check({ days: WEEKDAYS })), "체크 · 평일만");
-  assert.equal(itemDescription(count({ days: ALL })), "횟수 · 하루 8잔 · 매일");
+  assert.equal(itemDescription(check({ days: WEEKDAYS })), "평일");
+  assert.equal(itemDescription(check({ days: ["sat", "sun"] })), "주말");
+  assert.equal(itemDescription(check({ days: ["mon", "wed", "fri"] })), "월·수·금");
+  assert.equal(itemDescription(count({ days: WEEKDAYS })), "평일 · 하루 8잔");
+  assert.equal(itemDescription(count({ days: ALL })), "매일 · 하루 8잔");
+  assert.equal(itemDescription(count({ days: ["sat", "sun"], goal: 10, unit: "쪽" })), "주말 · 하루 10쪽");
+  assert.equal(itemDescription(count({ days: ["mon", "wed", "fri"], goal: 30, unit: "분" })), "월·수·금 · 하루 30분");
 });
 
 test("항목 아래 한 줄 글자와 시각 표시", () => {
@@ -274,4 +284,105 @@ test("시드 데이터(시안 Main.dc.html): 물 5/8, 영양제 8:10 완료, 알
   assert.equal(itemSubText(byId["seed-vit"], SEED_ENTRIES["seed-vit"]), "오전 8:10 완료");
   assert.equal(itemSubText(byId["seed-note"], SEED_ENTRIES["seed-note"]), "오후 4:30 완료");
   assert.equal(isDone(byId["seed-call"], SEED_ENTRIES["seed-call"]), false);
+});
+
+// ── 2차: 온보딩 · 응원 · 전화 ──
+
+test("날짜 이동과 묶음 머리글: 오늘·어제·그 밖은 월 일", () => {
+  assert.equal(shiftDayKey("2026-11-01", 1), "2026-11-02");
+  assert.equal(shiftDayKey("2026-11-02", -3), "2026-10-30");
+  assert.equal(dateGroupLabel("2026-11-02", "2026-11-02"), "오늘");
+  assert.equal(dateGroupLabel("2026-11-01", "2026-11-02"), "어제");
+  assert.equal(dateGroupLabel("2026-10-30", "2026-11-02"), "10월 30일");
+});
+
+test("응원 종류와 머리 줄", () => {
+  assert.deepEqual(CHEER_KINDS.map((k) => k.label), ["사랑해요", "최고예요", "잘하셨어요"]);
+  assert.equal(cheerKindLabel("best"), "최고예요");
+  assert.equal(cheerKindLabel("nope"), "");
+  assert.equal(CHEER_MESSAGES.length, 2);
+  assert.equal(cheerSubtitle(3, 3), "오늘 3/3 모두 챙기셨어요");
+  assert.equal(cheerSubtitle(1, 3), "오늘 1/3 챙기셨어요");
+});
+
+test("받은 응원: 오늘 받은 것만 세고, 날짜별로 최근 날짜 먼저·같은 날은 늦은 시각 먼저", () => {
+  const list = [
+    { id: "a", direction: "received", date: "2026-11-02", time: "09:00" },
+    { id: "b", direction: "received", date: "2026-11-02", time: "16:02" },
+    { id: "c", direction: "received", date: "2026-11-01", time: "20:15" },
+    { id: "d", direction: "sent", date: "2026-11-02", time: "10:00" },
+  ];
+  assert.deepEqual(receivedTodayOf(list, "2026-11-02").map((c) => c.id), ["a", "b"]);
+  const groups = groupCheersByDate(list.filter((c) => c.direction === "received"), "2026-11-02");
+  assert.deepEqual(groups.map((g) => g.label), ["오늘", "어제"]);
+  assert.deepEqual(groups[0].items.map((c) => c.id), ["b", "a"]);
+});
+
+test("시드 응원: 오늘 받은 것이 두 개(아들, 딸)이고 한 개는 고마워 표시가 있다", () => {
+  const list = seedCheers("2026-11-02");
+  assert.equal(receivedTodayOf(list, "2026-11-02").length, 2);
+  assert.equal(list.filter((c) => c.thanked).length, 1);
+});
+
+test("온보딩 목록: 아홉 개, 처음부터 고른 것은 세 개, 이름이 겹치지 않는다", () => {
+  const choices = onboardingChoices(["산책하기", "약 먹기"]);
+  assert.equal(choices.length, 6);
+  assert.equal(choices.filter((c) => c.preselected).length, 3);
+  assert.equal(new Set(choices.map((c) => c.name)).size, choices.length);
+  // 추천 이름이 많아도 온보딩 카드는 여섯 개(2열 × 3행)다
+  const base = onboardingChoices(["산책하기", "약 먹기", "혈압 재기", "스트레칭", "일기 쓰기"]);
+  assert.equal(base.length, 6);
+  assert.deepEqual(base.map((c) => c.name), ["물 마시기", "영양제 먹기", "안부 전화", "알림장 확인", "산책하기", "약 먹기"]);
+  assert.equal(base.find((c) => c.name === "안부 전화").shareWithFamily, false);
+});
+
+test("온보딩 항목 모양: 알림은 끈 채로, 요일 배열은 따로 복사된다", () => {
+  const choice = onboardingChoices([]).find((c) => c.name === "알림장 확인");
+  const item = onboardingItem(choice);
+  assert.equal(item.alarm, false);
+  assert.deepEqual(item.days, WEEKDAYS);
+  item.days.push("sat");
+  assert.equal(choice.days.length, 5);
+});
+
+test("안부 전화 항목 찾기: 이름에 '안부 전화'가 들고 오늘 해당하는 것", () => {
+  assert.equal(CALL_ITEM_KEYWORD, "안부 전화");
+  const items = [
+    { id: "x", name: "산책 30분", days: ALL },
+    { id: "y", name: "부모님께 안부 전화", days: ALL },
+  ];
+  assert.equal(findCallItem(items, "2026-11-02").id, "y");
+  assert.equal(findCallItem([{ id: "z", name: "안부 전화", days: ["sat"] }], "2026-11-02"), null);
+  assert.equal(findCallItem([], "2026-11-02"), null);
+});
+
+test("이야깃거리: 완료한 것을 최대 두 개, '…하셨어요 / …여쭤보세요' 형식", () => {
+  const rows = [
+    { id: "a", name: "산책 30분", type: "check", goal: 1, unit: "", entry: { done: true, doneAt: "10:12" } },
+    { id: "b", name: "혈압약 먹기", type: "check", goal: 1, unit: "", entry: { done: true, doneAt: "08:30" } },
+    { id: "c", name: "스트레칭", type: "check", goal: 1, unit: "", entry: { done: true, doneAt: "11:00" } },
+  ];
+  const points = talkingPoints(rows);
+  assert.equal(points.length, 2);
+  assert.deepEqual(points[0], { say: "오늘 산책 30분 하셨어요", ask: "어디로 다녀오셨는지 여쭤보세요" });
+  assert.deepEqual(points[1], { say: "오전 8:30에 혈압약 드셨어요", ask: "요즘 몸은 어떠신지 물어보세요" });
+});
+
+test("이야깃거리: 횟수 항목 완료, 완료가 없을 때 기록 없는 항목, 기록이 전혀 없을 때", () => {
+  const water = { id: "w", name: "물 마시기", type: "count", goal: 8, unit: "잔", entry: { count: 8, done: true, doneAt: "15:20" } };
+  assert.deepEqual(talkingPoints([water]), [{ say: "물 마시기 목표를 채우셨어요", ask: "물은 잘 드시는지 여쭤보세요" }]);
+  const pending = { id: "p", name: "걷기", type: "check", goal: 1, unit: "", entry: { done: false } };
+  assert.deepEqual(talkingPoints([pending]), [
+    { say: "걷기 기록이 아직 없어요", ask: "그 일은 잘 챙기고 계신지 여쭤보세요" },
+  ]);
+  assert.deepEqual(talkingPoints([]), [
+    { say: "오늘 기록이 아직 없어요", ask: "오늘 하루 어떻게 지내셨는지 여쭤보세요" },
+  ]);
+});
+
+test("가족 전화번호 mock: 가린 번호와 전화 번호가 같은 끝자리를 가진다", () => {
+  for (const p of Object.values(FAMILY_PHONE_MOCK)) {
+    assert.match(p.masked, /^010-\*\*\*\*-\d{4}$/);
+    assert.equal(p.dial.slice(-4), p.masked.slice(-4));
+  }
 });

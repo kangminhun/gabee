@@ -7,23 +7,33 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, radius, spacing } from "@/theme";
 
 import { ME_ID } from "../../mock";
-import { useMembers } from "../../store";
 import { loadTabOrder, saveTabOrder } from "../api";
+import ArrowPair from "../components/ArrowPair";
 import DailyHeader from "../components/DailyHeader";
 import SortableList from "../components/SortableList";
-import { TAB_ROW_GAP, TAB_ROW_HEIGHT, hideTab, normalizeTabs, reorderTabs, showTab, visibleTabIds } from "../logic";
-import { useDailyScope } from "../scope";
+import {
+  TAB_ROW_GAP,
+  TAB_ROW_HEIGHT,
+  hideTab,
+  moveTab,
+  normalizeTabs,
+  reorderTabs,
+  showTab,
+  tabArrowDisabled,
+  visibleTabIds,
+} from "../logic";
+import { useDailyMembers, useDailyScope } from "../scope";
 
 /**
- * 탭 순서 바꾸기: 나는 맨 앞에 고정(잠금 아이콘). 가족 탭은 왼쪽 손잡이를 잡고 끌어서 순서를 바꾸고, 눈 버튼으로 숨기거나 다시 보인다.
- * 바꿀 때마다 바로 저장하고, 데일리 체크 메인으로 돌아가면 그 순서가 보인다.
+ * 가족 순서 바꾸기: 나는 맨 앞에 고정(잠금 아이콘). 가족 탭은 ∧∨ 화살표로 한 칸씩 옮기거나, 줄을 꾹 누르고 끌어서 순서를 바꾼다.
+ * 눈 버튼으로 숨기거나 다시 보인다. 바꿀 때마다 바로 저장하고, 데일리 체크 메인으로 돌아가면 그 순서가 보인다.
  */
 export default function DailyTabOrderScreen() {
   const router = useRouter();
   const scope = useDailyScope();
-  const members = useMembers();
+  const members = useDailyMembers();
   const [saved, setSaved] = useState(null);
-  const [dragging, setDragging] = useState(false);
+  const [dragging, setDragging] = useState(false); // 줄을 끄는 중이면 바깥 스크롤을 잠근다
 
   const familyIds = useMemo(() => members.filter((m) => m.id !== ME_ID).map((m) => m.id), [members]);
 
@@ -39,7 +49,6 @@ export default function DailyTabOrderScreen() {
   const visible = visibleTabIds(tabs);
   const hidden = tabs.hidden;
   const nameOf = (id) => members.find((m) => m.id === id)?.name ?? "";
-  const me = members.find((m) => m.id === ME_ID);
 
   // 바꾼 탭 상태를 화면에 바로 보이고 이 폰에 저장한다.
   const update = (next) => {
@@ -51,24 +60,21 @@ export default function DailyTabOrderScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <DailyHeader
-        title="탭 순서 바꾸기"
+        title="가족 순서 바꾸기"
         backLabel="뒤로"
         onBack={leave}
         right={
-          <Pressable onPress={leave} style={styles.doneButton} accessibilityRole="button" accessibilityLabel="탭 순서 편집 끝내기">
+          <Pressable onPress={leave} style={styles.doneButton} accessibilityRole="button" accessibilityLabel="가족 순서 편집 끝내기">
             <Text style={styles.doneText}>완료</Text>
           </Pressable>
         }
       />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} scrollEnabled={!dragging}>
-        <Text style={styles.intro}>{"왼쪽 손잡이를 잡고 끌면 순서가 바뀌어요.\n내 탭은 항상 맨 앞에 있어요."}</Text>
+        <Text style={styles.intro}>나는 항상 맨 앞에 있어요</Text>
 
         <View style={[styles.row, styles.rowMe]}>
           <Ionicons name="lock-closed-outline" size={20} color={colors.accent} />
-          <View style={styles.avatarMe}>
-            <Text style={styles.avatarMeText}>나</Text>
-          </View>
-          <Text style={[styles.name, styles.grow]}>{me?.name ?? "나"}</Text>
+          <Text style={[styles.name, styles.grow]}>나</Text>
           <Text style={styles.fixed}>고정</Text>
         </View>
 
@@ -78,13 +84,16 @@ export default function DailyTabOrderScreen() {
           gap={TAB_ROW_GAP}
           onReorder={(from, to) => update(reorderTabs(tabs, from, to))}
           onDragActive={setDragging}
-          handleLabel={(item) => nameOf(item.id)}
-          renderRow={(item, _index, handle) => (
+          renderRow={(item) => (
             <View style={[styles.row, styles.rowFill]}>
-              {handle}
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{nameOf(item.id).charAt(0)}</Text>
-              </View>
+              {/* 위·아래 한 칸 이동(공용 ArrowPair). 줄을 꾹 누른 채 끌어서도 옮긴다(SortableList). */}
+              <ArrowPair
+                label={nameOf(item.id)}
+                disabledUp={tabArrowDisabled(tabs, item.id, -1)}
+                disabledDown={tabArrowDisabled(tabs, item.id, 1)}
+                onUp={() => update(moveTab(tabs, item.id, -1))}
+                onDown={() => update(moveTab(tabs, item.id, 1))}
+              />
               <Text style={[styles.name, styles.grow]}>{nameOf(item.id)}</Text>
               <Pressable
                 onPress={() => update(hideTab(tabs, item.id))}
@@ -104,9 +113,6 @@ export default function DailyTabOrderScreen() {
             <Text style={styles.sectionLabel}>숨긴 탭</Text>
             {hidden.map((id) => (
               <View key={id} style={[styles.row, styles.rowHidden]}>
-                <View style={[styles.avatar, styles.avatarHidden]}>
-                  <Text style={[styles.avatarText, styles.avatarHiddenText]}>{nameOf(id).charAt(0)}</Text>
-                </View>
                 <Text style={[styles.name, styles.grow, styles.nameMuted]}>{nameOf(id)}</Text>
                 <Pressable
                   onPress={() => update(showTab(tabs, id))}
@@ -145,27 +151,6 @@ const styles = StyleSheet.create({
   rowMe: { paddingLeft: 16, backgroundColor: colors.surfaceStrong, borderWidth: 0, gap: 14 },
   rowHidden: { backgroundColor: colors.surface, borderWidth: 0, paddingLeft: 16, gap: 14 },
   round: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: colors.peach,
-    alignItems: "center",
-    justifyContent: "center",
-    marginLeft: 4,
-  },
-  avatarText: { fontSize: 15, fontWeight: "700", color: colors.text },
-  avatarMe: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: colors.text,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarMeText: { fontSize: 15, fontWeight: "700", color: colors.background },
-  avatarHidden: { backgroundColor: colors.card },
-  avatarHiddenText: { color: colors.textSub },
   name: { fontSize: 17, fontWeight: "700", color: colors.text },
   nameMuted: { fontWeight: "500", color: colors.textSub },
   grow: { flex: 1 },
@@ -177,7 +162,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.placeholder,
+    borderColor: colors.border,
     backgroundColor: colors.background,
     justifyContent: "center",
   },

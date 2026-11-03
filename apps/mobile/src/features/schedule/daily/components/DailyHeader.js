@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, font } from "@/theme";
 
 /**
- * 데일리 체크 하위 화면(편집·항목·탭 순서)의 상단 막대: 왼쪽 뒤로·닫기, 가운데 제목, 오른쪽 글자 버튼.
+ * 데일리 체크 하위 화면(편집·항목·가족 순서 바꾸기)의 상단 막대: 왼쪽 뒤로·닫기, 가운데 제목, 오른쪽 글자 버튼.
  * @param {{ title: string, onBack: () => void, backIcon?: "chevron-back" | "close", backLabel: string, right?: import("react").ReactNode }} props
  */
 export default function DailyHeader({ title, onBack, backIcon = "chevron-back", backLabel, right }) {
@@ -28,9 +28,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.background,
+    backgroundColor: colors.background, // 구분선 없음(시안 Edit/Reorder 상단 막대는 선이 없다)
   },
   side: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 },
   sideRight: { minWidth: 44, height: 44, alignItems: "flex-end", justifyContent: "center" },
