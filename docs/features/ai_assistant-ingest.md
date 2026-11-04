@@ -40,7 +40,7 @@
 
 ### 가린 뒤 Jev 분류 (2026-10-22, 담당자 결정)
 ```
-가린 글자 ─▶ 규칙(처방전·고지서·영수증) ─▶ 끝 (어떤 모델에도 안 보냄)
+가린 글자 ─▶ 규칙(처방전·고지서·영수증) ─▶ 끝 (어떤 모델에도 안 보냄. 단 INGEST_LLM_* 를 켜면 읽기·가리기는 Claude 가 한다 — 2026-11-04 회의 결정)
           └▶ 그 밖 ─▶ Jev 한 번 호출 (가린 글자 + 코드가 찾은 날짜·금액 후보)
                        doc_type    choice  문서 종류 22개 + none
                        is_document noul    챙길 문서인가 → document / daily_share
@@ -88,6 +88,20 @@
 - 1080px WebP q75 는 고지서 글자가 뭉개져(글자 일치 0.10~0.38) **보기용으로만** 쓰고, OCR 은 1600px 로 한다.
 - 휴대폰 업로드는 1600px WebP q80 추천(크기 52% 줄고 OCR 0.90) — 앱 담당과 협의 필요. 서버는 어떤 크기로 와도 위 세 가지를 만든다.
 - 실측(실제 사진 5장): 화면용 사본 합계 원본의 20%, 장당 0.14~0.34초. 영수증 원본에 있던 위치 정보(GPS)가 사본에는 없음.
+
+## Claude 로 읽고 가리기 (2026-11-04, 기본 꺼짐 — `INGEST_LLM_OCR`·`INGEST_LLM_MASK`, 결정: [ADR 0014](../adr/0014-upload-llm-ocr-masking.md))
+```
+사진·스캔·PDF 쪽 ─▶ Claude OCR(shared/llm/doc_ai.read_image·read_pdf) ─┐   [?] 줄 → 확신도 0.5 → 기존 [불확실] 표시
+Word·PPT·텍스트·CSV ─▶ MarkItDown(지금 방식) ───────────────────────────┤
+Excel ─▶ converters.xlsx_to_markdown (금액 쉼표·날짜·병합 칸 반영) ─────┘
+  ─▶ llm_ingest.mask: 긴 글은 6천 글자 단위로 나눠 ─▶ (코드) 가족 이름 후보 ─▶ (Claude 1회) 후보 문맥 판단 + 그 밖의 개인정보 인용
+     ─▶ (코드) 인용 검증 → [가족:id]·[이름]·[주소]… 로 바꾸기 → 번호 규칙 안전망(점수 0.8↑)
+  ─▶ 분류·임베딩·저장(그대로)
+```
+- Claude 호출이 실패하면 가리지 않은 글을 저장하지 않고 `quality.error = llm_unavailable` 로 `failed`. 원본은 보관되어 `/files/{id}/reprocess` 로 다시 처리한다.
+- 주소는 개인 거주지·배송지만 가리고 사업장·공공장소·행정구역은 남긴다. `privacy.masked` 에는 종류별 개수(`person`, `phone`, `family` …)만 남고 값은 남지 않는다.
+- 평가: 새 대화 묶음 600창에서 못 가린 비율 기존(규칙+NER) 37% → Claude(v3) 6%. 합격 기준 평가 결과는 ADR 0014 와 PR 설명을 본다.
+- 시험: `ingest/tests/test_llm_ingest.py`(가짜 Claude 응답).
 
 ## 남은 것
 - 업로드 통로·DB 저장(`photos` 확장 또는 `files` 표)·백그라운드 처리 연결 — 요구사항 미정 4·5

@@ -131,6 +131,35 @@ class FamilyTagger:
         """가리기 없이 이름만 자리표시로 바꾼다(제목처럼 따로 가리지 않는 글)."""
         return self.expand(self.protect(text))
 
+    def candidates(self, text: str) -> list["Candidate"]:
+        """글 속에서 가족 이름과 글자가 같은 자리(후보)를 시작 위치 순으로 찾는다. 뜻은 판단하지 않는다 — 그건 호출한 쪽(Claude)이 문맥으로 한다.
+        동명이인(같은 글자가 둘 이상의 구성원에 해당)은 후보로 삼지 않는다(임의로 고르지 않는다). 겹치면 먼저 시작한(같으면 긴) 것만."""
+        if not text or not self._known:
+            return []
+        folded = text.translate(_FOLD)  # 전각 글자도 찾되 길이는 그대로라 위치가 맞는다
+        spans = sorted(_detect_person_known(folded, self._known), key=lambda s: (s.start, -s.end))
+        out: list[Candidate] = []
+        pos = 0
+        for s in spans:
+            if s.start < pos:
+                continue
+            owners = self._owners.get(" ".join(folded[s.start : s.end].split()), set())
+            if len(owners) != 1:
+                continue
+            out.append(Candidate(s.start, s.end, next(iter(owners)), text[s.start : s.end]))
+            pos = s.end
+        return out
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """가족 이름 후보 한 자리. [start, end) 는 글 안의 위치, user_id 는 그 이름의 주인."""
+
+    start: int
+    end: int
+    user_id: str
+    spelling: str
+
 
 def extract_ids(*texts: str) -> list[str]:
     """글들에 들어 있는 자리표시의 user_id (처음 나온 순서, 중복 없음)."""

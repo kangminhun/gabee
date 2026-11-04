@@ -1986,11 +1986,11 @@ def test_tab_agent_does_not_send_real_member_names(api, fake):
     )
 
 
-def test_assistant_chat_masks_user_text_before_sending(api, fake):
+def test_assistant_chat_sends_user_text_as_is(api, fake):
     fam = new_family(api, "메인문장", "MAINQ")
     _enable_ai(api, fam)
     fake.reset()
-    # 가드는 모듈 시작 때 꺼 둔다(_outbound). 게이트웨이 연결 후 RRN·CARD 까지 가려져야 가드를 지울 수 있다.
+    # 2026-11-04 결정: 메인 채팅은 입력을 막지도 가리지도 않는다(외부 전송은 공지로 처리, 채팅은 서버 DB에 저장되지 않는다).
     text = f"내 번호 {PHONE} 메일 {EMAIL} 주민번호 {RRN} 카드 {CARD}"
     r = api.post(
         "/ai-assistant/chat",
@@ -1999,8 +1999,9 @@ def test_assistant_chat_masks_user_text_before_sending(api, fake):
     )
     assert r.status_code == 200
     assert len(fake.anthropic) == 1
-    # 메인 채팅은 질문·앞 대화를 가명화 게이트웨이로 가려서 모델에 보낸다(rag_privacy.ChatPrivacy, 2026-11-02 연결)
-    _assert_no_raw(fake.anthropic[0].text, raw=(PHONE, EMAIL, RRN, "4539 1488", "1488 0343"))
+    sent = fake.anthropic[0].text
+    for value in (PHONE, EMAIL, RRN, CARD):
+        assert value in sent
 
 
 def _knowledge_family(
@@ -2031,12 +2032,12 @@ def _doc_llm_text(api, fake, fam: Family, item: str, route: str) -> str:
 
 
 @pytest.mark.parametrize("route", ["chat-tool"])
-def test_knowledge_items_api_body_is_masked_before_llm(api, fake, route):
-    """POST /knowledge/items 는 본문을 가리지 않고 저장하지만, 메인 채팅이 도구 결과를 가명화 게이트웨이로 가려서 모델에 보낸다
-    (rag_privacy.ChatPrivacy.to_model, 2026-11-02 연결. 그 전에는 주민번호·전화·이메일 원문이 Claude 로 나가는 알려진 결함이었다)."""
+def test_knowledge_items_api_body_reaches_llm_as_stored(api, fake, route):
+    """POST /knowledge/items 는 본문을 가리지 않고 저장하고(앱이 쓰지 않는 직접 입력), 메인 채팅은 도구 결과를 가리지 않고
+    그대로 모델에 보낸다(2026-11-04 결정: 외부 전송은 공지로 처리, 서버 DB 저장분의 가리기는 업로드 전처리가 맡는다)."""
     fam, item = _knowledge_family(api, f"문서원문{route[:2]}", f"KRAW{route.upper()[:3]}")
     text = _doc_llm_text(api, fake, fam, item, route)
-    _assert_no_raw(text, raw=(RRN, PHONE, EMAIL))
+    assert PHONE in text and EMAIL in text
 
 
 @pytest.mark.parametrize("route", ["chat-tool"])

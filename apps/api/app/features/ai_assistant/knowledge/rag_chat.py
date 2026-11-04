@@ -16,18 +16,17 @@ from app.features.family_group.models import User
 from app.shared import ai_guard
 from app.shared.config import settings
 from app.shared.errors import ApiError
+from app.shared.high_risk_guard import has_high_risk
 from app.shared.llm import client as llm
 from app.shared.llm import transport
 from app.shared.llm.agent import build_messages
 from app.shared.llm.chat_model import PostChatModel, to_langchain_messages
-from app.shared.privacy import PrivacyUnavailable
 
 from .. import (
     agents,
     limits,  # noqa: F401  (limits: 어시스턴트 호출 한도를 따로 세도록 등록)
 )
 from . import rag_graph, tools
-from .rag_privacy import PRIVACY_NOTE, ChatPrivacy
 
 SYSTEM_PROMPT = (
     "당신은 가족 비서 '가비'입니다. 가족이 올려 둔 문서·사진(고지서, 영수증, 병원 내역, 증명서 등)의 내용을 묻는 질문은 "
@@ -192,6 +191,15 @@ def _fallback(db: Session, group_id: str, question: str) -> AskResult:
     )
 
 
+def _refuse_high_risk(args: dict) -> None:
+    """탭 에이전트에 넘길 인자에 고위험 값이 있으면 모델에 오류로 돌려줘 사용자에게 다시 묻게 한다."""
+    for value in args.values():
+        if isinstance(value, str) and has_high_risk(value):
+            raise ValueError(
+                "질문에 주민번호·카드·계좌·비밀번호가 있어서 담당 에이전트에게 넘기지 않았어요. 그 값 없이 다시 물어보세요"
+            )
+
+
 def _handle_calls(
     calls: list[dict],
     *,
@@ -204,12 +212,11 @@ def _handle_calls(
     result: AskResult,
     seen: set[str],
     refs: dict[str, int],
-    privacy: ChatPrivacy,
 ) -> rag_graph.ToolRound:
     """모델이 부른 도구를 실행하고 출처·제안·확인 카드를 `result` 에 모은다. 직통 응답이 되면 그 글도 함께 돌려준다.
 
-    모델이 도구에 넘긴 인자의 이름표는 되돌려서 실행하고(탭 에이전트 질문에 되돌릴 수 없는 이름표가 남으면 그 호출을 거부),
-    모델에게 돌려주는 도구 결과는 가명화한다. 출처·제안·직통 응답은 가리기 전의 실제 값으로 모은다(사용자에게 가는 값이라서)."""
+    질문·도구 결과는 가리지 않고 그대로 모델에 보낸다(외부 전송은 공지로 처리하기로 한 결정, 2026-11-04). 다만 탭 에이전트에 넘기는
+    질문에 주민번호·카드·계좌·비밀번호가 있으면 그 호출은 거부한다(가계·일정·돌봄 기록에 원문이 저장되지 않게)."""
     outputs: list[tuple[str, str, bool]] = []
     direct = None  # (에이전트 이름, 돌려받은 결과, 쓰기 제안) — 이번 단계에서 부른 탭 에이전트
     err = False
@@ -218,9 +225,9 @@ def _handle_calls(
         result.tool_calls.append(record)
         try:
             to_agent = with_agents and agents.is_agent_tool(call["name"])
-            args = privacy.restore_args(record["input"], strict=to_agent)
-            record["input"] = args
+            args = record["input"]
             if to_agent:
+                _refuse_high_risk(args)
                 data, record["agent_tool_calls"], made, cards = agents.call(
                     db, group_id, user, call["name"], args, post, audience
                 )
@@ -230,8 +237,6 @@ def _handle_calls(
             else:
                 data = _run_tool(db, group_id, call["name"], args)
             err = False
-        except PrivacyUnavailable:
-            raise  # 개인정보 보호를 쓸 수 없으면(required) 도구 오류로 숨기지 않고 503 으로 끝낸다
         except (ValueError, ApiError, TypeError) as e:
             data, err = {"error": str(e)}, True
         for r in data.get("results", []) + ([data] if "item_id" in data else []):
@@ -239,11 +244,7 @@ def _handle_calls(
             if r["item_id"] not in seen:
                 seen.add(r["item_id"])
                 result.sources.append(_source(r, r["ref"]))
-        try:
-            shown = privacy.to_model(data)
-        except (ValueError, TypeError):
-            raise PrivacyUnavailable() from None  # 가릴 수 없는 결과는 모델에 보내지 않고 503 으로 끝낸다(원문을 남기지 않는다)
-        outputs.append((call["id"], json.dumps(shown, ensure_ascii=False), err))
+        outputs.append((call["id"], json.dumps(data, ensure_ascii=False), err))
     if _direct_reply_ready(calls, result, direct, err):
         return rag_graph.ToolRound(
             outputs, _direct_text(direct)
@@ -274,36 +275,30 @@ def ask(
     seen: set[str] = set()
     refs: dict[str, int] = {}
     try:
-        # 가명화 세션은 요청 하나 동안만 산다. 모델에 가는 글은 가리고 돌아온 답은 되돌린다(rag_privacy).
-        # 세션을 만들 수 없으면(required 인데 NER 이 없음) PrivacyUnavailable(503)이 올라가 외부 모델을 부르기 전에 끝난다
-        with ChatPrivacy.open(db, group_id) as privacy:
-            model = PostChatModel(
+        model = PostChatModel(
+            post=post,
+            llm_model=settings.llm_model,
+            max_tokens=1024,
+            system=system_prompt(with_agents),
+            tools=tools.TOOL_SPECS + (agents.tool_specs() if with_agents else []),
+        )
+        run = rag_graph.Run(
+            model=model,
+            handle=lambda calls: _handle_calls(
+                calls,
+                db=db,
+                group_id=group_id,
+                user=user,
+                audience=audience,
+                with_agents=with_agents,
                 post=post,
-                llm_model=settings.llm_model,
-                max_tokens=1024,
-                system=system_prompt(with_agents) + PRIVACY_NOTE,
-                tools=tools.TOOL_SPECS + (agents.tool_specs() if with_agents else []),
-            )
-            run = rag_graph.Run(
-                model=model,
-                handle=lambda calls: _handle_calls(
-                    calls,
-                    db=db,
-                    group_id=group_id,
-                    user=user,
-                    audience=audience,
-                    with_agents=with_agents,
-                    post=post,
-                    result=result,
-                    seen=seen,
-                    refs=refs,
-                    privacy=privacy,
-                ),
-                max_steps=MAX_STEPS,
-                mask=privacy.mask_text,
-                restore=privacy.restore_answer,
-            )
-            rag_graph.run_chat(run, to_langchain_messages(build_messages(question, history)))
+                result=result,
+                seen=seen,
+                refs=refs,
+            ),
+            max_steps=MAX_STEPS,
+        )
+        rag_graph.run_chat(run, to_langchain_messages(build_messages(question, history)))
     except (httpx.HTTPError, ValueError, KeyError):
         return _fallback(db, group_id, question)
     result.answer = run.answer
