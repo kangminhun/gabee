@@ -78,7 +78,8 @@ const infoSheet = (notice) => ({ title: notice.title, body: notice.body, confirm
 
 /**
  * 데일리 체크 메인: 내 탭(체크·횟수, 줄을 길게 누르면 수정·삭제 메뉴, 받은 응원 카드)과 가족 탭(보기만, 응원 보내기·전화 버튼).
- * 습관·기록·응원은 서버에서 읽는다. 기록은 누르는 즉시 화면에 반영하고 서버 저장은 뒤에서 한다(entrySync.js).
+ * 습관·기록·메모·응원은 서버에서 읽는다. 기록과 메모는 누르는 즉시 화면에 반영하고 서버 저장은 뒤에서 한다(오늘 기록은 entrySync.js, 지난 날과 메모는 dayStore.js).
+ * 지난 날을 보면 그 날짜의 목록을 서버에서 읽는다(날짜별로 한 번, 당겨서 새로고침하면 다시 읽는다).
  * 처음이고 서버에 습관이 없으면 온보딩으로 보낸다. 가족 탭 라벨은 가족 요약, 가족 탭 목록은 탭을 열 때와 당겨 새로고침 때만 읽는다.
  */
 export default function DailyCheckScreen() {
@@ -91,6 +92,7 @@ export default function DailyCheckScreen() {
   const [loadFailed, setLoadFailed] = useState(null); // 받지 못한 오류(있으면 오류 빈 상태)
   const [items, setItems] = useState([]);
   const [entries, setEntries] = useState({});
+  const [pastDays, setPastDays] = useState({}); // 지난 날 목록: 날짜 → { loading, error, items }(오늘은 items 를 쓴다)
   const [tabState, setTabState] = useState({ order: [], hidden: [] });
   const [summary, setSummary] = useState({}); // 가족 앱 id → { done, total }
   const [familyView, setFamilyView] = useState({}); // 가족 앱 id → { loading, error, rows }
@@ -145,8 +147,9 @@ export default function DailyCheckScreen() {
       onError: (error) => setSheet(infoSheet(failureNotice(error))),
     }),
   );
-  // 날짜별 기록·메모 저장 자리(dayRecords.js). 오늘은 sync 를, 지난 날과 메모는 화면 메모리를 쓴다.
-  const records = useDayRecords({ today, entries, sync });
+  // 날짜별 기록·메모 저장 자리(dayRecords.js). 오늘의 기록은 sync 를, 지난 날의 기록과 모든 메모는 서버를 쓴다.
+  const records = useDayRecords({ today, entries, sync, onError: (error) => setSheet(infoSheet(failureNotice(error))) });
+  const { seedEntries, seedMemos, flushAll } = records;
 
   // 가족 구성원(나 제외).
   const familyIds = useMemo(() => members.filter((m) => m.id !== ME_ID).map((m) => m.id), [members]);
@@ -165,6 +168,7 @@ export default function DailyCheckScreen() {
         return;
       }
       setEntries(sync.seed(Object.fromEntries(its.map((item) => [item.id, item.entry]))));
+      seedMemos(today, its);
       setItems(its);
       setCheers(cs);
       setLoadFailed(null);
@@ -174,7 +178,7 @@ export default function DailyCheckScreen() {
       if (readyRef.current) setSheet(infoSheet(failureNotice(error, "불러오지 못했어요")));
       else setLoadFailed(error);
     }
-  }, [router, sync]);
+  }, [router, sync, seedMemos, today]);
 
   // 가족 탭 라벨용 요약(실패해도 라벨만 이름으로 남는다).
   const loadSummary = useCallback(
@@ -197,21 +201,38 @@ export default function DailyCheckScreen() {
     }
   }, []);
 
-  // 화면에 올 때마다 읽는다. 나갈 때는 남은 횟수 저장을 바로 보내고 줄 메뉴를 닫는다.
+  // 지난 날 목록을 읽는다(날짜별로 처음 볼 때 한 번, 실패하면 그 날의 다시 시도 줄). 기록·메모도 같이 맞춘다.
+  const loadDay = useCallback(
+    async (date) => {
+      setPastDays((prev) => ({ ...prev, [date]: { loading: true, error: null, items: prev[date]?.items ?? [] } }));
+      try {
+        const list = await listItems(date);
+        seedEntries(date, list);
+        seedMemos(date, list);
+        setPastDays((prev) => ({ ...prev, [date]: { loading: false, error: null, items: list } }));
+      } catch (error) {
+        setPastDays((prev) => ({ ...prev, [date]: { loading: false, error, items: prev[date]?.items ?? [] } }));
+      }
+    },
+    [seedEntries, seedMemos],
+  );
+
+  // 화면에 올 때마다 읽는다. 나갈 때는 남은 저장(횟수·메모)을 바로 보내고 줄 메뉴를 닫는다.
   useFocusEffect(
     useCallback(() => {
       let alive = true;
       load();
       loadSummary();
       dropLocalCopy(scope); // 지난 버전이 폰에 남긴 습관·기록·응원 사본은 버린다(서버가 기준이다)
+      setPastDays({}); // 지난 날 목록은 화면에 올 때마다 다시 읽는다(습관 수정·삭제 반영). 보고 있는 날만 바로 다시 읽힌다
       loadTabOrder(scope).then((tb) => alive && setTabState(tb));
       return () => {
         alive = false;
-        sync.flushAll();
+        flushAll();
         setMenuFor(null);
         setShowMenuDots(false);
       };
-    }, [load, loadSummary, scope, sync]),
+    }, [load, loadSummary, scope, flushAll]),
   );
 
   // ── 탭 줄 ──
@@ -228,9 +249,12 @@ export default function DailyCheckScreen() {
     return s ? { done: s.done, total: s.total } : null;
   };
 
-  const mine = itemsOnDate(items, viewing);
-  const myProgress = progressOf(mine, (item) => records.entryOf(item.id, viewing));
   const isViewingToday = viewing === today;
+  const pastDay = isViewingToday ? null : pastDays[viewing]; // 지난 날 목록 상태(아직 안 읽었으면 undefined)
+  // 목록은 서버가 그 날짜로 준 습관을 쓴다(applies 로 거른다). 오늘은 아래 load() 가 읽은 목록이다.
+  const mine = itemsOnDate(isViewingToday ? items : (pastDay?.items ?? []), viewing);
+  const myProgress = progressOf(mine, (item) => records.entryOf(item.id, viewing));
+  const myReady = isViewingToday ? loaded : Boolean(pastDay && !pastDay.loading && !pastDay.error);
   const canPrev = canGoPrevDay(viewing, today);
   const canNext = canGoNextDay(viewing, today);
   const tabList = [
@@ -248,6 +272,11 @@ export default function DailyCheckScreen() {
   useEffect(() => {
     if (activeMember && activeMember.id !== ME_ID) loadFamily(activeMember);
   }, [activeMember, loadFamily]);
+  // 지난 날을 보고 있고 아직 안 읽었으면 그 날의 목록을 읽는다(날짜별 한 번. 실패한 날은 다시 시도 줄로 다시 읽는다).
+  useEffect(() => {
+    if (!isMe || isViewingToday || pastDays[viewing]) return;
+    loadDay(viewing);
+  }, [isMe, isViewingToday, viewing, pastDays, loadDay]);
   const activeView = isMe ? null : familyView[activeTab];
   const activeRows = isMe ? [] : familyRows(activeTab);
   const activeProgress = progressOf(activeRows, (row) => row.entry);
@@ -272,7 +301,7 @@ export default function DailyCheckScreen() {
   const sheetItem = memoSheet ? (mine.find((x) => x.id === memoSheet.id) ?? null) : null;
   const sheetMemo = sheetItem ? records.memoOf(sheetItem.id, viewing) : undefined;
   const saveSheetMemo = (memo) => {
-    if (sheetItem) records.saveMemo(sheetItem.id, viewing, memo);
+    if (sheetItem) records.saveMemo(sheetItem, viewing, memo);
     setMemoSheet(null);
   };
   // 전문 팝업: 내 화면은 내 목록에서, 가족 탭은 가족 목록(오늘)에서 찾는다.
@@ -303,6 +332,9 @@ export default function DailyCheckScreen() {
           try {
             await deleteItem(item.id);
             setItems((prev) => prev.filter((x) => x.id !== item.id));
+            setPastDays((prev) =>
+              Object.fromEntries(Object.entries(prev).map(([date, day]) => [date, { ...day, items: day.items.filter((x) => x.id !== item.id) }])),
+            );
           } catch (error) {
             setSheet(infoSheet(failureNotice(error, "지우지 못했어요")));
           }
@@ -369,7 +401,7 @@ export default function DailyCheckScreen() {
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "background" || state === "inactive") {
-        sync.flushAll();
+        flushAll();
         return;
       }
       if (state !== "active" || !pendingCall.current) return;
@@ -378,7 +410,7 @@ export default function DailyCheckScreen() {
       openCallDoneRef.current?.(memberId);
     });
     return () => sub.remove();
-  }, [sync]);
+  }, [flushAll]);
 
   // "완료로 체크하기": 오늘 목록의 "안부 전화" 습관을 완료로 바꾸고 시트를 닫는다(시트는 습관이 있을 때만 열렸다).
   const finishCall = () => {
@@ -394,13 +426,13 @@ export default function DailyCheckScreen() {
   // 당겨서 새로고침: 남은 저장을 먼저 보내고 내 습관·응원·요약(과 열린 가족 탭)을 다시 읽는다.
   const onRefresh = async () => {
     setRefreshing(true);
-    await sync.flushAll();
-    await Promise.all([load(), loadSummary(), isMe ? null : loadFamily(activeMember)]);
+    await flushAll();
+    await Promise.all([load(), loadSummary(), isMe ? null : loadFamily(activeMember), isMe && !isViewingToday ? loadDay(viewing) : null]);
     setRefreshing(false);
   };
 
-  const meLoading = isMe && !loaded && !loadFailed;
-  const meFailed = isMe && loadFailed;
+  const meLoading = isMe && (isViewingToday ? !loaded && !loadFailed : !pastDay || pastDay.loading);
+  const meFailed = isMe && (isViewingToday ? loadFailed : pastDay?.error);
   const familyLoading = !isMe && !isVirtual && (!activeView || activeView.loading) && !activeRows.length && !activeView?.error;
   const familyFailed = !isMe && !isVirtual && activeView?.error && !activeRows.length;
 
@@ -479,7 +511,7 @@ export default function DailyCheckScreen() {
         </View>
 
         {isMe ? (
-          loaded ? (
+          myReady ? (
             <ProgressCard tone="me" title={dayCardTitle(viewing, today)} done={myProgress.done} total={myProgress.total} pct={myProgress.pct} />
           ) : null
         ) : (
@@ -516,7 +548,7 @@ export default function DailyCheckScreen() {
             meLoading ? (
               <Text style={styles.empty}>불러오는 중이에요</Text>
             ) : meFailed ? (
-              <LoadError text={loadErrorText(loadFailed)} onRetry={load} />
+              <LoadError text={loadErrorText(isViewingToday ? loadFailed : pastDay.error)} onRetry={isViewingToday ? load : () => loadDay(viewing)} />
             ) : mine.length ? (
               mine.map((item, index) => (
                 <View key={item.id} style={styles.rowWrap} onTouchStart={markInside}>
