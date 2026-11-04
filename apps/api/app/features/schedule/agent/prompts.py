@@ -296,9 +296,8 @@ SUGGEST_SCHEMA: dict = {
 
 SUGGEST_SYSTEM = (
     "가족 일정 앱의 일정 도우미다. 사용자의 일정과 여러 정보를 보고 일정에 추가하면 좋을 것을 최대 5개 추천한다. 추천은 참고용이다.\n"
-    "입력: [일정 목록](내 일정), [부탁 목록](가족에게 보낸·받은 함께하기), [결제일](내가 결제하는 구독의 결제일), "
+    "입력: [일정 목록](내 일정), [부탁 목록](가족에게 보낸·받은 함께하기), "
     "[가족 대화에서 나온 후보](가족 단체 대화 분석 결과), [내가 AI 채팅에서 한 말](최근 7일). 비어 있는 입력은 무시한다.\n"
-    "- 결제일이 [일정 목록] 에 없으면 그 날짜에 '○○ 결제일 확인' 같은 할 일(kind 2)로 제안한다.\n"
     "- 가족 대화의 일정·할 일 후보 중 [일정 목록] 에 비슷한 것이 없으면 그 후보를 제안한다. 약속이면 kind 1, 할 일이면 kind 2. "
     "날짜를 알 수 없는 후보는 제안하지 않는다. 후보는 제목·날짜·종류를 바꾸지 말고 먼저 그대로 제안하고, 준비 할 일은 그다음에 남는 자리에 제안한다.\n"
     "- 이미 있는 일정과 부탁에서 파생되는, 놓치기 쉬운 준비를 할 일(kind 2)로 제안한다. 예: 병원 일정이나 병원 부탁 뒤 약 타기·예약 확인, "
@@ -321,12 +320,11 @@ def suggest_prompt(
     event_lines: list[str],
     existing_titles: list[str],
     request_lines: list[str] | None = None,
-    billing_lines: list[str] | None = None,
     family_lines: list[str] | None = None,
     chat_lines: list[str] | None = None,
 ) -> str:
     """event_lines: chat.event_line 형태의 내 일정(지난 2주~앞으로 60일). existing_titles: 이미 있는 제안 제목(중복 제외용).
-    나머지는 `suggest_sources` 가 만든 줄들(부탁·결제일·가족 대화 후보·내가 AI 채팅에서 한 말)이고 없으면 '(없음)'이다."""
+    나머지는 `suggest_sources` 가 만든 줄들(부탁·가족 대화 후보·내가 AI 채팅에서 한 말)이고 없으면 '(없음)'이다."""
 
     def block(lines: list[str] | None, empty: str = "(없음)") -> str:
         return "\n".join(lines) if lines else empty
@@ -335,7 +333,6 @@ def suggest_prompt(
         f"[오늘] {format_day(today)} (한국 시간)\n\n"
         f"[일정 목록] id | 날짜 시간 | 제목\n{block(event_lines, '(일정 없음)')}\n\n"
         f"[부탁 목록] 날짜 시간 | 제목 | 구분\n{block(request_lines)}\n\n"
-        f"[결제일] 날짜 | 서비스\n{block(billing_lines)}\n\n"
         f"[가족 대화에서 나온 후보] 날짜 시간 | 제목 | 종류\n{block(family_lines)}\n\n"
         f"[내가 AI 채팅에서 한 말]\n{block(chat_lines)}\n\n"
         f"[이미 있는 제안]\n{block(existing_titles)}"
