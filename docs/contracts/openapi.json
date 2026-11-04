@@ -7248,6 +7248,186 @@
         }
       }
     },
+    "/schedule/check/suggestions/habits": {
+      "get": {
+        "tags": [
+          "schedule"
+        ],
+        "summary": "Habit Suggestions",
+        "description": "추천 습관 무작위 limit 개(기본 3). exclude 에 보낸 이름은 제외한다.",
+        "operationId": "habit_suggestions_schedule_check_suggestions_habits_get",
+        "parameters": [
+          {
+            "name": "exclude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 100,
+              "description": "이미 내 목록에 있는 습관 이름(빼고 고른다)",
+              "default": [],
+              "title": "Exclude"
+            },
+            "description": "이미 내 목록에 있는 습관 이름(빼고 고른다)"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10,
+              "minimum": 1,
+              "default": 3,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HabitSuggestionOut"
+                  },
+                  "title": "Response Habit Suggestions Schedule Check Suggestions Habits Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/schedule/check/suggestions/cheers": {
+      "get": {
+        "tags": [
+          "schedule"
+        ],
+        "summary": "Cheer Suggestions",
+        "description": "추천 응원 문구 무작위 limit 개(기본 2).",
+        "operationId": "cheer_suggestions_schedule_check_suggestions_cheers_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10,
+              "minimum": 1,
+              "default": 2,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CheerSuggestionOut"
+                  },
+                  "title": "Response Cheer Suggestions Schedule Check Suggestions Cheers Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/schedule/check/items": {
       "get": {
         "tags": [
@@ -15691,6 +15871,20 @@
         ],
         "title": "CheckSettingsOut"
       },
+      "CheerSuggestionOut": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "CheerSuggestionOut",
+        "description": "추천 응원 문구 하나."
+      },
       "CodeIn": {
         "properties": {
           "code": {
@@ -16981,6 +17175,47 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HabitSuggestionOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "integer",
+            "title": "Kind"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "HabitSuggestionOut",
+        "description": "추천 습관 하나. 앱의 '습관 추가' 입력 값으로 그대로 쓴다(kind 1 이면 goal·unit 은 비어 있다)."
       },
       "HitOut": {
         "properties": {

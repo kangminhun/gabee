@@ -96,6 +96,7 @@
   - 가족: `GET /members/summary`(구성원별 `[오늘 해당하는 가족에게 보이는 습관 수, 그중 완료 수]`), `GET /members/{user_id}/today`(가족에게 보이는 습관 중 오늘 요일에 해당하는 것, 같은 가족이 아니면 404)
   - 응원: `POST /cheers`(201, `to_user_id`·`kind` 1~3·`message` 1~100자·`chat_left`), `GET /cheers?direction=received|sent`(기본 received, 닫은 카드도 `closed` 로 표시), `PUT /cheers/{id}/thanked`, `PUT /cheers/{id}/closed`(둘 다 본문 없음, 받은 사람만, 처음 한 번만 시각을 남기고 되돌림 없음)
   - 설정: `GET /settings`, `PUT /settings`(`{onboarded}`)
+  - 추천(읽기 전용, LLM 호출 없음, DB `events_check_suggestions` 에서 무작위): `GET /suggestions/habits?exclude=&limit=`(기본 3개, `exclude` 로 보낸 이름은 빼고 고름, `[{name,kind,goal,unit}]`), `GET /suggestions/cheers?limit=`(기본 2개, `[{message}]`). 추천이 모자라거나 없으면 빈 목록이며 앱은 내장 목록으로 채운다(앱 연동은 다음 단계). 내용은 `apps/api/scripts/seed_data/check_habits.txt`·`check_cheers.txt` 를 `python -m scripts.seed_check_suggestions [--apply]` 로 넣는다(없는 것만 추가, `--apply` 없이는 검사만).
 - 날짜별 기록과 메모 규칙(브랜치 `feat/hellobk-schedule-check-log`):
   - 저장: 습관 하루에 `events_check_logs` 한 줄. 줄은 그날 처음 체크·횟수·메모를 남길 때 만들고 자정에 미리 만들지 않는다. 기록이 없는 날은 줄이 없다. 체크를 비우거나 초기화하는 일은 없다(새 날은 그날 줄이 아직 없어서 비어 보일 뿐이다).
   - 날짜: `date` 는 오늘(한국 시간)부터 7일 전까지만 쓸 수 있다. 미래와 그보다 오래된 날짜, 습관을 만든 날(한국 날짜)보다 앞선 날짜는 400. 반복 요일이 아닌 날도 기록할 수 있다(반복 요일은 그날 목록에 나올지에만 쓴다).
