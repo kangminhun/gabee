@@ -130,6 +130,11 @@
 - 시험: 서버 모양 변환·메모 변환·온보딩 판정·가족 탭 맞춤·오늘 받은 응원(한국 날짜)은 `tests/schedule_daily_server.test.js`, 디바운스·줄 세우기·롤백 판정은 `tests/schedule_daily_sync.test.js`, 지난 날 기록·메모 저장(낙관 갱신·롤백·최근 변경만 반영·오늘은 저장 보조로 넘김)은 `tests/schedule_daily_store.test.js`(가짜 서버·가짜 시계). `api.js` 의 실제 호출(주소·날짜 파라미터)은 시험하지 않았고, 실기기·실서버 확인은 아직이다.
 - 입력 글자 수(앱 한도, 사용자 결정): 습관 이름 20자, 단위 10자, 응원 직접 쓰기 50자. 서버 한도(이름 60·단위 10·한마디 100)보다 좁다. 이름·직접 쓰기 칸은 넘기지 못하게 잘라 맞추고(maxLength 와 같은 동작), 단위는 저장 전 검사로 "단위는 10자까지 쓸 수 있어요"를 인라인으로 보인다. 저장 전 검사 상수는 `logic.js` `NAME_MAX`·`UNIT_MAX`·`CHEER_TEXT_MAX` 한 곳이다. 서버가 422 를 주면 "입력한 글자 수를 확인해 주세요"를 보인다.
 
+- 추천 습관·응원 문구는 서버 창고(DB `events_check_suggestions`)에서 받는다(LLM 호출 없음, 새로고침 버튼 없음). `api.js` 의 `listHabitSuggestions(excludeNames)`·`listCheerSuggestions()` 가 `/schedule/check/suggestions/*` 를 부르고, `serverMap.js` 가 앱 한도(습관 이름 20자, 응원 문구 50자)를 넘는 줄을 걸러 낸다.
+  - 항목 추가 화면(`DailyItemScreen`): 화면을 연 동안 한 번 받아 3개를 보인다(받는 동안 "이런 건 어때요?" 칸은 숨김). 서버 오류이거나 빈 목록이면 내장 `RECOMMEND_POOL` 로 대신한다. 이미 있는 이름은 요청에 담아 뺀다.
+  - 응원 보내기 시트(`CheerSheet`): 시트를 열 때마다 2개를 받는다. 오류이거나 비면 내장 `CHEER_MESSAGES` 로 대신한다.
+  - 그대로 둔 곳: 온보딩 추천(`RECOMMENDED_NAMES`)과 편집 화면 하단 추천(`RECOMMEND_POOL` 6개)은 내장 목록을 계속 쓴다.
+
 ## 남은 것
 - 등록: 시계는 웹에서 모양과 누르기만 확인했고, 손가락으로 밀어 고르는 느낌은 폰에서 확인 필요
 - 달력: "+ 누구"·"+ 주제" 추가와 칩을 꾹 눌러 이름·색 변경·삭제(칩 관리)
