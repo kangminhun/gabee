@@ -302,3 +302,20 @@ def test_xlsx_keeps_what_the_sheet_shows():
     assert md.count("2026년 11월 지출") == 4  # 병합 칸은 걸친 칸마다 같은 값
     assert "| 2026-10-18 | 교통카드 | 53,500 | 25.5% |" in md
     assert "Unnamed" not in md and "00:00:00" not in md
+
+
+def test_name_one_character_off_a_family_name_waits_for_the_user(claude):
+    members = [Member("aaaa1111", "강민훈")]
+    claude.items = [item("강민혼", "PERSON"), item("박서연", "PERSON")]
+    text = "보호자 강민혼, 담당의 박서연"
+    masked, counts, _ = llm_ingest.mask(text, FamilyTagger(members))
+    # 한 글자 차이인 이름은 지우지 않고 '확인 대기' 표시만 남긴다(글자는 저장하지 않는다). 다른 사람 이름은 그대로 가린다
+    assert masked == "보호자 [확인필요:aaaa1111], 담당의 [이름]"
+    assert counts == {"name_check": 1, "person": 1}
+    assert "강민혼" not in masked
+
+
+def test_without_family_members_no_name_waits_for_the_user(claude):
+    claude.items = [item("강민혼", "PERSON")]
+    masked, counts, _ = llm_ingest.mask("보호자 강민혼")
+    assert masked == "보호자 [이름]" and counts == {"person": 1}

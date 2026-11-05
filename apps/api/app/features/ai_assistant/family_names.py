@@ -26,6 +26,10 @@ from app.shared.privacy.detectors import (
 )
 
 TAG_RE = re.compile(r"\[가족:([0-9A-Za-z_-]{1,64})\]")
+# 업로드에서 읽은 이름이 가족 이름과 한 글자 차이일 때(OCR 오독일 수 있음) 같은 사람인지 사용자에게 물어볼 때까지 남기는 표시.
+# 글자 자체는 저장하지 않고 후보 가족의 user_id 만 둔다(가린 값을 남기지 않는 원칙)
+CHECK_RE = re.compile(r"\[확인필요:([0-9A-Za-z_-]{1,64})\]")
+CHECK_SHOWN = "[이름 확인 필요]"
 NEUTRAL_NAME = "가족 구성원"  # 이미 나갔거나 모르는 id 를 보일 때
 
 # 가리기(정규식)가 자리표시 속 user_id 의 숫자 덩어리를 번호로 오인하지 않게, 가리는 동안만 짧은 임시 표식으로 바꿔 둔다
@@ -131,6 +135,15 @@ class FamilyTagger:
         """가리기 없이 이름만 자리표시로 바꾼다(제목처럼 따로 가리지 않는 글)."""
         return self.expand(self.protect(text))
 
+    def near_member(self, spelling: str) -> str | None:
+        """가족 이름과 글자가 같지는 않지만 한 글자 차이인 이름이면 그 구성원의 user_id. 딱 한 명일 때만(여럿이면 None).
+        OCR 이 이름을 한 글자 틀리게 읽은 경우를 잡는다. 가족 호칭(엄마·아빠 …)은 이름이 아니라서 제외한다."""
+        q = " ".join((spelling or "").split())
+        if len(q) < 2 or q in self._owners or q in KINSHIP_TERMS:
+            return None
+        found = {uid for s, uids in self._owners.items() if _within_one_edit(q, s) for uid in uids}
+        return next(iter(found)) if len(found) == 1 else None
+
     def candidates(self, text: str) -> list["Candidate"]:
         """글 속에서 가족 이름과 글자가 같은 자리(후보)를 시작 위치 순으로 찾는다. 뜻은 판단하지 않는다 — 그건 호출한 쪽(Claude)이 문맥으로 한다.
         동명이인(같은 글자가 둘 이상의 구성원에 해당)은 후보로 삼지 않는다(임의로 고르지 않는다). 겹치면 먼저 시작한(같으면 긴) 것만."""
@@ -185,10 +198,25 @@ def shown_names(members: list[Member]) -> dict[str, str]:
 
 
 def restore(text: str, names: dict[str, str]) -> str:
-    """`[가족:<id>]` 를 현재 이름으로 바꾼다. 나간 구성원·모르는 id 는 중립 문구('가족 구성원')."""
-    if not text or "[가족:" not in text:
+    """`[가족:<id>]` 를 현재 이름으로 바꾼다. 나간 구성원·모르는 id 는 중립 문구('가족 구성원'). 확인 대기 표시는 '[이름 확인 필요]'."""
+    if not text:
+        return text
+    if "[확인필요:" in text:
+        text = CHECK_RE.sub(CHECK_SHOWN, text)
+    if "[가족:" not in text:
         return text
     return TAG_RE.sub(lambda m: names.get(m.group(1), NEUTRAL_NAME), text)
+
+
+def check_ids(text: str) -> list[str]:
+    """글에 남은 확인 대기 표시의 후보 user_id (처음 나온 순서, 중복 없음)."""
+    return list(dict.fromkeys(CHECK_RE.findall(text or "")))
+
+
+def resolve_check(text: str, user_id: str, same_person: bool) -> str:
+    """확인 대기 표시를 답에 따라 바꾼다: 같은 사람이면 `[가족:<id>]`, 아니면 `[이름]`."""
+    new = f"[가족:{user_id}]" if same_person else "[이름]"
+    return text.replace(f"[확인필요:{user_id}]", new)
 
 
 def family_of(user_ids: list[str] | None, names: dict[str, str]) -> list[str]:

@@ -28,6 +28,16 @@ def replace_chunks(db: Session, item: KnowledgeItem, chunks: list[KnowledgeChunk
     return item
 
 
+def items_containing(
+    db: Session, group_id: str, needle: str, limit: int = 20
+) -> list[KnowledgeItem]:
+    """본문에 needle 이 들어 있는 기록(최근 순)."""
+    q = select(KnowledgeItem).where(
+        KnowledgeItem.group_id == group_id, KnowledgeItem.body_md.contains(needle, autoescape=True)
+    )
+    return list(db.scalars(q.order_by(KnowledgeItem.created_at.desc()).limit(limit)))
+
+
 def delete_item(db: Session, item: KnowledgeItem) -> None:
     """기록과 그 조각을 함께 지운다."""
     db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.item_id == item.id))

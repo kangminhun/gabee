@@ -315,3 +315,114 @@ def test_description_with_a_family_name_is_stored_as_a_tag(client, clan, pipelin
         assert "강민수" not in stored.body_md + stored.title
         assert stored.family_user_ids == [ids["강민수"]]
     assert out.title == "강민수와 놀이터에서" and "[가족:" not in str(out)
+
+
+# ---------- 이름 오타 확인(OCR 이 가족 이름을 한 글자 틀리게 읽은 경우) ----------
+
+
+def test_near_member_finds_one_off_names_only_when_unique():
+    t = FamilyTagger([A, C])
+    assert t.near_member("민혼") == A.user_id  # '민훈' 의 성 뗀 이름자와 한 글자 차이
+    assert t.near_member("강민혼") == A.user_id
+    assert t.near_member("민훈") is None  # 정확히 같은 글자는 후보 판단이 맡는다
+    assert t.near_member("엄마") is None and t.near_member("박") is None
+    assert FamilyTagger([A, B]).near_member("강민호") is None  # 두 사람과 가까우면 고르지 않는다
+
+
+def test_check_marker_is_shown_neutrally_and_resolved_by_the_answer():
+    text = f"성명: [확인필요:{A.user_id}], 보호자 [가족:{C.user_id}]"
+    shown = fn.restore(text, {C.user_id: "수진"})
+    assert shown == "성명: [이름 확인 필요], 보호자 수진"
+    assert fn.check_ids(text) == [A.user_id]
+    assert (
+        fn.resolve_check(text, A.user_id, True)
+        == f"성명: [가족:{A.user_id}], 보호자 [가족:{C.user_id}]"
+    )
+    assert fn.resolve_check(text, A.user_id, False).startswith("성명: [이름],")
+
+
+def _checked_record(db, group, uid, body=None):
+    from app.features.ai_assistant.knowledge import service
+
+    body = body or (f"# 진료확인서\n분류: 병원 서류\n성명: [확인필요:{uid}]\n진단: 감기\n")
+    return service.ingest(
+        db, group["id"], uid, kind_label="병원 서류", title="진료확인서", body_md=body
+    ).id
+
+
+def test_name_checks_list_resolve_and_reindex(client, clan, pipeline):
+    a, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        item_id = _checked_record(db, group, uid)
+        found = tools.list_name_checks(db, group["id"])["checks"]
+        assert len(found) == 1 and found[0]["item_id"] == item_id
+        assert found[0]["candidate"] == "강민훈" and "[?]" in found[0]["context"]
+        assert "확인필요" not in str(found)  # 표시 문자열이 그대로 새지 않는다
+        # 확인 대기 중에는 검색 결과에 '[이름 확인 필요]' 로 보인다
+        got = tools.get_item(db, group["id"], item_id)
+        assert "[이름 확인 필요]" in got["text"] and got["family"] == []
+
+        # 같은 사람 -> 가족 이름표가 붙고 사람 필터로 찾아진다
+        assert tools.resolve_name_check(db, group["id"], item_id, uid, True) == {
+            "done": True,
+            "same_person": True,
+        }
+        after = tools.get_item(db, group["id"], item_id)
+        assert "성명: 강민훈" in after["text"] and after["family"] == ["강민훈"]
+        assert tools.list_name_checks(db, group["id"])["checks"] == []
+        hits = tools.search_knowledge(db, group["id"], "진료확인서", member="민훈")
+        assert [r["item_id"] for r in hits["results"]] == [item_id]
+
+
+def test_name_check_answered_no_becomes_a_plain_masked_name(client, clan, pipeline):
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        item_id = _checked_record(db, group, uid)
+        tools.resolve_name_check(db, group["id"], item_id, uid, False)
+        item = db.get(KnowledgeItem, item_id)
+        assert "성명: [이름]" in item.body_md and item.family_user_ids is None
+
+
+def test_resolve_rejects_unknown_candidates_and_other_groups(client, clan, pipeline):
+    from app.shared.errors import ApiError
+
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        item_id = _checked_record(db, group, uid)
+        with pytest.raises(ApiError):  # 이 기록에 없는 후보 id 는 모델이 만들 수 없다
+            tools.resolve_name_check(db, group["id"], item_id, ids["강민수"], True)
+        with pytest.raises(ApiError):  # 다른 그룹의 기록은 보이지 않는다
+            tools.resolve_name_check(db, "other-group", item_id, uid, True)
+
+
+def test_chat_prompt_mentions_pending_checks_only_when_there_are_some(client, clan, pipeline):
+    from app.features.ai_assistant.knowledge import rag_chat
+
+    _, _, group, ids = clan
+    with SessionLocal() as db:
+        assert "list_name_checks" not in rag_chat.system_prompt(name_checks=0)
+        _checked_record(db, group, ids["강민훈"])
+        from app.features.ai_assistant.knowledge import service
+
+        assert service.count_name_checks(db, group["id"]) == 1
+    assert "list_name_checks" in rag_chat.system_prompt(name_checks=1)
+
+
+def test_resolve_tool_refuses_an_unclear_answer(client, clan, pipeline):
+    from app.features.ai_assistant.knowledge import rag_chat
+
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        item_id = _checked_record(db, group, uid)
+        args = {"item_id": item_id, "candidate_id": uid, "same_person": "maybe"}
+        with pytest.raises(ValueError):  # 모르는 값을 '다른 사람'으로 저장하지 않는다
+            rag_chat._run_tool(db, group["id"], "resolve_name_check", args)
+        assert fn.check_ids(db.get(KnowledgeItem, item_id).body_md) == [uid]
+        done = rag_chat._run_tool(
+            db, group["id"], "resolve_name_check", {**args, "same_person": "true"}
+        )
+        assert done["same_person"] is True

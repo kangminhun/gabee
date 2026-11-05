@@ -52,7 +52,44 @@ TOOL_SPECS = [
             },
         },
     },
+    {
+        "name": "list_name_checks",
+        "description": "방금 올린 문서에서 읽은 이름이 가족 이름과 한 글자 차이라서(글자를 잘못 읽었을 수 있음) 같은 사람인지 사용자 확인을 기다리는 곳의 목록. "
+        "시스템 안내에 확인 대기가 있다고 나오면 먼저 부르고, 각 건을 사용자에게 한 문장으로 물어본다.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "resolve_name_check",
+        "description": "사용자가 답한 뒤에만 부른다. list_name_checks 의 item_id 와 candidate_id 로, 같은 사람이라고 하면 same_person=true, "
+        "다른 사람이거나 모른다고 하면 false. 사용자가 답하지 않았으면 절대 부르지 않는다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "item_id": {"type": "string"},
+                "candidate_id": {"type": "string"},
+                "same_person": {"type": "boolean"},
+            },
+            "required": ["item_id", "candidate_id", "same_person"],
+        },
+    },
 ]
+
+
+def list_name_checks(db: Session, group_id: str) -> dict:
+    checks = service.name_checks(db, group_id)
+    return {
+        "checks": checks,
+        "note": "각 건을 '<제목>에 읽은 이름이 <candidate> 님과 같은 사람인가요?' 처럼 사용자에게 물어보세요. 글자를 모르니 이름을 지어내지 마세요."
+        if checks
+        else "확인할 이름이 없어요.",
+    }
+
+
+def resolve_name_check(
+    db: Session, group_id: str, item_id: str, candidate_id: str, same_person: bool
+) -> dict:
+    service.resolve_name_check(db, group_id, item_id, candidate_id, bool(same_person))
+    return {"done": True, "same_person": bool(same_person)}
 
 
 def _day(value: str | None) -> date | None:

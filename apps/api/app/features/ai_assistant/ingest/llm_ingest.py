@@ -171,6 +171,11 @@ def _apply(text: str, spans: list[tuple[int, int, str]], counts: Counter) -> str
         if kind.startswith("가족:"):
             token = f"[{kind}]"
             counts["family"] += 1
+        elif kind.startswith(
+            "확인:"
+        ):  # 가족 이름과 한 글자 차이인 이름: 사용자가 같은 사람인지 확인할 때까지 표시만 남긴다
+            token = f"[확인필요:{kind.removeprefix('확인:')}]"
+            counts["name_check"] += 1
         else:
             token = TOKENS.get(kind)
             if token is None:
@@ -190,6 +195,17 @@ def _candidate_lines(chunk: str, cands: list) -> list[str]:
         post = chunk[c.end : c.end + CONTEXT_PAD].replace("\n", " ")
         lines.append(f"{i}. …{pre}[[{c.spelling}]]{post}…")
     return lines
+
+
+def _near_family(items: list[doc_ai.PiiItem], family) -> list[doc_ai.PiiItem]:
+    """Claude 가 이름으로 본 값이 가족 이름과 한 글자 차이면 종류를 '확인:<user_id>' 로 바꾼다(OCR 오독일 수 있어 사용자에게 물어본다)."""
+    if family is None:
+        return items
+    out = []
+    for it in items:
+        uid = family.near_member(it.text) if it.kind == "PERSON" else None
+        out.append(doc_ai.PiiItem(it.text, f"확인:{uid}") if uid else it)
+    return out
 
 
 def _numeric_net(text: str, counts: Counter) -> str:
@@ -227,7 +243,8 @@ def mask(text: str, family=None) -> tuple[str, dict[str, int], str]:
             for i, c in enumerate(cands, 1)
             if found.family.get(i, True)
         ]
-        pii_spans, bad = _locate(chunk, found.items)
+        items = _near_family(found.items, family)
+        pii_spans, bad = _locate(chunk, items)
         ungrounded += bad
         parts.append(_apply(chunk, family_spans + pii_spans, counts))
     masked = _numeric_net("".join(parts), counts)

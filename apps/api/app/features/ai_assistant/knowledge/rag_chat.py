@@ -26,7 +26,7 @@ from .. import (
     agents,
     limits,  # noqa: F401  (limits: 어시스턴트 호출 한도를 따로 세도록 등록)
 )
-from . import rag_graph, tools
+from . import rag_graph, service, tools
 
 SYSTEM_PROMPT = (
     "당신은 가족 비서 '가비'입니다. 가족이 올려 둔 문서·사진(고지서, 영수증, 병원 내역, 증명서 등)의 내용을 묻는 질문은 "
@@ -62,6 +62,12 @@ SENSITIVE_MASKED_NOTE = (
 )
 
 
+# 올린 문서에서 읽은 이름이 가족 이름과 한 글자 차이일 때(OCR 오독일 수 있음) 사용자에게 같은 사람인지 물어본다
+NAME_CHECK_NOTE = (
+    "올린 문서에서 읽은 이름이 가족 이름과 한 글자 차이라 확인을 기다리는 곳이 {n}건 있어요. 답을 마친 뒤 list_name_checks 로 보고 "
+    "사용자에게 같은 사람인지 한 번만 물어보세요(질문과 상관없는 대화라면 짧게 덧붙이세요). 사용자가 답하면 resolve_name_check 로 반영하세요. "
+)
+
 WEEKDAYS = "월화수목금토일"
 
 
@@ -76,12 +82,15 @@ def today_note(now: datetime | None = None) -> str:
     )
 
 
-def system_prompt(with_agents: bool = False, now: datetime | None = None) -> str:
+def system_prompt(
+    with_agents: bool = False, now: datetime | None = None, name_checks: int = 0
+) -> str:
     return (
         SYSTEM_PROMPT
         + today_note(now)
         + (SENSITIVE_MASKED_NOTE if settings.chat_include_sensitive else SENSITIVE_HIDDEN_NOTE)
         + (agents.PROMPT_NOTE if with_agents else "")
+        + (NAME_CHECK_NOTE.format(n=name_checks) if name_checks else "")
     )
 
 
@@ -109,6 +118,15 @@ def _post(body: dict) -> dict:
     return transport.post_messages(body, timeout=60.0, retry=False)
 
 
+def _bool_arg(value) -> bool:
+    """모델이 준 true/false(문자열도 허용). 알 수 없으면 거부한다 — 모르는 값을 '다른 사람'으로 처리하면 잘못 저장된다."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    raise ValueError("same_person 은 true 또는 false 여야 해요")
+
+
 def _run_tool(db: Session, group_id: str, name: str, args: dict) -> dict:
     if name == "search_knowledge":
         allowed = {"query", "top_k", "kind_label", "date_from", "date_to", "member"}
@@ -132,6 +150,16 @@ def _run_tool(db: Session, group_id: str, name: str, args: dict) -> dict:
             group_id,
             include_sensitive=settings.chat_include_sensitive,
             **{k: v for k, v in args.items() if k in allowed},
+        )
+    if name == "list_name_checks":
+        return tools.list_name_checks(db, group_id)
+    if name == "resolve_name_check":
+        return tools.resolve_name_check(
+            db,
+            group_id,
+            str(args.get("item_id", "")),
+            str(args.get("candidate_id", "")),
+            _bool_arg(args.get("same_person")),
         )
     raise ValueError(f"알 수 없는 함수: {name}")
 
@@ -279,7 +307,7 @@ def ask(
             post=post,
             llm_model=settings.llm_model,
             max_tokens=1024,
-            system=system_prompt(with_agents),
+            system=system_prompt(with_agents, name_checks=service.count_name_checks(db, group_id)),
             tools=tools.TOOL_SPECS + (agents.tool_specs() if with_agents else []),
         )
         run = rag_graph.Run(
