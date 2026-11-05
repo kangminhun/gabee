@@ -8,11 +8,13 @@
 import logging
 import mimetypes
 import threading
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from app.shared.config import settings
 from app.shared.db import SessionLocal
 from app.shared.errors import ApiError
 
@@ -56,32 +58,54 @@ processors = Processors()
 
 
 def process_file(photo_id: str, group_id: str, user_id: str, data: bytes, filename: str) -> None:
-    """전처리해서 knowledge 에 넣고 `photos.status` 를 바꾼다. 어떤 실패도 서버를 멈추지 않는다."""
+    """전처리해서 knowledge 에 넣고 `photos.status` 를 바꾼다. 어떤 실패도 서버를 멈추지 않는다.
+
+    Claude 연결이 잠깐 안 돼서 실패(`llm_unavailable`)했으면 기다렸다가 같은 파일을 다시 처리한다(원본 바이트는 이미 메모리에 있다).
+    깨진 파일·지원 안 하는 형식은 다시 해도 같으므로 다시 하지 않는다. 기다리는 동안은 처리 칸을 비워 다른 파일이 지나가게 한다."""
     status = "failed"
-    with _SLOTS:
-        try:
-            # 가족 이름은 가리기 전에 자리표시로 바꾼다(분류를 외부 서비스에 맡겨도 실명이 나가지 않는다)
-            with SessionLocal() as db:
-                family = family_names.FamilyTagger(family_names.load_members(db, group_id))
-            result = ingest_service.ingest_file(
-                group_id,
-                data,
-                filename,
-                ocr=processors.ocr,
-                jev=processors.jev,
-                family=family,
-            )
-            if result.quality.status != "failed":
-                with SessionLocal() as db:
-                    knowledge_service.ingest(
-                        db, group_id, user_id, item_id=photo_id, **from_ingest.to_item(result)
-                    )
-                status = "needs_review" if from_ingest.needs_review(result) else "analyzed"
-        except Exception as e:  # noqa: BLE001  내용이 로그에 남지 않게 종류만 적는다
-            logger.error("파일 처리에 실패했어요 id=%s 종류=%s", photo_id, type(e).__name__)
-            status = "failed"
+    for attempt in range(settings.ingest_retry_max + 1):
+        if attempt:
+            time.sleep(settings.ingest_retry_wait_seconds * attempt)
+        with _SLOTS:
+            status, retry = _process_once(photo_id, group_id, user_id, data, filename)
+        if not retry:
+            break
+        logger.warning(
+            "Claude 연결이 안 돼 파일을 다시 처리해요 id=%s 시도=%d/%d",
+            photo_id,
+            attempt + 1,
+            settings.ingest_retry_max + 1,
+        )
     with SessionLocal() as db:
         repo.set_status(db, photo_id, status)
+
+
+def _process_once(
+    photo_id: str, group_id: str, user_id: str, data: bytes, filename: str
+) -> tuple[str, bool]:
+    """한 번 처리한다. (상태, 다시 해 볼 만한 실패인지)"""
+    try:
+        # 가족 이름은 가리기 전에 자리표시로 바꾼다(분류를 외부 서비스에 맡겨도 실명이 나가지 않는다)
+        with SessionLocal() as db:
+            family = family_names.FamilyTagger(family_names.load_members(db, group_id))
+        result = ingest_service.ingest_file(
+            group_id,
+            data,
+            filename,
+            ocr=processors.ocr,
+            jev=processors.jev,
+            family=family,
+        )
+        if result.quality.status == "failed":
+            return "failed", result.quality.error == "llm_unavailable"
+        with SessionLocal() as db:
+            knowledge_service.ingest(
+                db, group_id, user_id, item_id=photo_id, **from_ingest.to_item(result)
+            )
+        return ("needs_review" if from_ingest.needs_review(result) else "analyzed"), False
+    except Exception as e:  # noqa: BLE001  내용이 로그에 남지 않게 종류만 적는다
+        logger.error("파일 처리에 실패했어요 id=%s 종류=%s", photo_id, type(e).__name__)
+        return "failed", False
 
 
 def status(db: Session, group_id: str, photo_id: str) -> FileStatusOut | None:

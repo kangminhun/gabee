@@ -16,6 +16,12 @@ os.environ["PRIVACY_NER_MODEL_DIR"] = ""
 # 개발자의 apps/api/.env 에 실제 SMTP 설정이 있어도 테스트가 진짜 메일을 보내지 않게 비운다(발송은 set_mailer 가짜로만).
 for _name in ("MAIL_BACKEND", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"):
     os.environ[_name] = ""
+# 개발자의 .env 에 업로드 Claude 읽기·가리기를 켜 두어도 시험은 가짜 OCR·규칙 가리기만 쓴다(켠 경로의 시험은 각자 settings 를 바꾼다).
+os.environ["INGEST_LLM_OCR"] = "false"
+os.environ["INGEST_LLM_MASK"] = "false"
+os.environ["INGEST_RETRY_WAIT_SECONDS"] = (
+    "0"  # 자동 재시도(실패 파일)가 시험을 기다리게 하지 않는다
+)
 
 from contextlib import contextmanager  # noqa: E402
 
