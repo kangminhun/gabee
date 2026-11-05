@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.shared.auth import ensure_group_member
 
 from ..constants import SUGGESTION_DISMISSED
-from . import chat, checks, modify, reader, register, request_flow, suggest
+from . import chat, checks, habits, modify, reader, register, request_flow, suggest
 from . import members as members_mod
 from . import period as period_mod
 from .schemas import AgentRequest, AgentResponse, Card, ConfirmRequest, SuggestionOut
@@ -22,8 +22,9 @@ FAMILY_NOTICE = (
 )
 NOT_READY = "이 요청은 아직 처리할 수 없어요"
 RECOMMEND_TEXT = "이런 일정은 어때요?"
-RECOMMEND_EXHAUSTED = "오늘 추천은 여기까지, 내일도 챙겨 드릴게요 💛"
+RECOMMEND_EXHAUSTED = "오늘 추천은 여기까지, 내일도 챙겨 드릴게요💛"
 RECOMMEND_NONE = "지금은 추천드릴 일정이 없어요"
+RECOMMEND_SPENT_EMPTY = "일정을 찾지 못했어요. 내일 다시 찾아볼게요😢"
 
 
 def suggestion_out(s) -> SuggestionOut:
@@ -50,6 +51,7 @@ def _ask(
     members,
     guarded=True,
     request_view=None,
+    habit_view=None,
 ) -> chat.ChatResult:
     lines = [
         chat.event_line(
@@ -79,6 +81,8 @@ def _ask(
         request_view.lines if request_view else None,
         set(request_view.rows) if request_view else None,
         FAMILY_NOTICE if request.channel == "family" else "",
+        habit_view.lines if habit_view else None,
+        set(habit_view.rows) if habit_view else None,
     )
 
 
@@ -108,6 +112,7 @@ def handle(
     scope = f"문장에서 읽은 기간 {period.widened().label()}" if period else None
     members = members_mod.load(db, group_id)
     request_view = request_flow.load(db, group_id, user_id, local_now.date())
+    habit_view = habits.load(db, user_id, group_id, request.channel)
     result = _ask(
         db,
         user_id,
@@ -121,6 +126,7 @@ def handle(
         members,
         guarded,
         request_view,
+        habit_view,
     )
     if result.need_wider:
         # 목록이 부족하다고 모델이 표시하면, 모델이 돌려준 기간·키워드로 이미 읽어 둔 일정 안에서 다시 걸러 한 번 더 묻는다
@@ -141,6 +147,7 @@ def handle(
             members,
             guarded,
             request_view,
+            habit_view,
         )
     if result.intent == "not_schedule":
         return AgentResponse(intent=result.intent)
@@ -165,6 +172,15 @@ def handle(
             result.reply,
             members,
             request_view,
+        )
+    if result.intent == "habit":
+        return habits.respond(
+            habit_view,
+            user_id,
+            result.habit["action"],
+            result.habit["item_ids"],
+            result.habit["amount"],
+            request.channel,
         )
     by_id = {e.id: e for e in shown}
     if result.intent == "edit":
@@ -203,15 +219,28 @@ def handle(
         ]
         if asked:  # 브리핑처럼 묻는 기간의 일정 옆에 내가 보낸 부탁도 함께 보여 준다
             cards.append(request_flow.list_card(asked, user_id, members))
-        text = result.reply or "해당하는 일정을 찾지 못했어요"
+        # 개인 채팅에서만 공동 일정 제목 뒤에 (공), 함께하기(부탁) 제목 뒤에 (함)을 붙인다(DB 값 기준, 가족 채팅은 공동 일정만 다뤄서 생략)
+        marked = result.reply
+        if request.channel == "personal":
+            tagged = [
+                (e.title, chat.SHARED_MARK if getattr(e, "shared", False) else "") for e in picked
+            ]
+            tagged += [(r["title"], chat.TOGETHER_MARK) for r in asked]
+            marked = chat.mark_titles(result.reply, tagged)
+        text = marked or "해당하는 일정을 찾지 못했어요"
         return AgentResponse(intent=result.intent, text=text, cards=cards)
     if result.intent == "recommend":
         # 채팅 호출(분류)은 이미 했으므로 여기서는 카드 한도(schedule_card)만 추가로 쓴다
-        items, exhausted = suggest.supply(db, user_id, group_id)
+        slot = suggest.supply_slot(db, user_id, group_id, raise_errors=True)
+        items = slot.items
         if items:
             text = result.reply or RECOMMEND_TEXT
+        elif slot.state == suggest.STATE_EXHAUSTED:
+            text = RECOMMEND_EXHAUSTED
+        elif slot.state == suggest.STATE_SPENT_EMPTY:
+            text = RECOMMEND_SPENT_EMPTY
         else:
-            text = RECOMMEND_EXHAUSTED if exhausted else RECOMMEND_NONE
+            text = RECOMMEND_NONE
         cards = [
             Card(
                 type="suggestion",
@@ -237,6 +266,8 @@ def confirm(db: Session, user_id: str, group_id: str, body: ConfirmRequest) -> A
         return modify.confirm_edit(db, user_id, group_id, action)
     if action.type == "delete":
         return modify.confirm_delete(db, user_id, group_id, action)
+    if action.type == "habit_check":
+        return habits.confirm(db, user_id, action)
     members = members_mod.load(db, group_id)
     if action.type.startswith("request_"):
         return request_flow.confirm(db, user_id, group_id, action, members)

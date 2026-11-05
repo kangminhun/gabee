@@ -1,7 +1,7 @@
 """AI 비서 고위험 입력 사전 차단 시험. 임시 SQLite·가짜 httpx(Anthropic 응답 흉내)만 쓴다.
 
 메인 AI 채팅(/ai-assistant/chat, /knowledge/ask)은 2026-11-04 결정으로 막지 않는다(외부 전송은 공지로 처리, 채팅은 서버 DB에
-저장되지 않는다). 이 장치는 서버 DB에 저장되는 문서 직접 입력(/knowledge/items)과 탭 에이전트 채팅(돌봄·가계)에만 남는다.
+저장되지 않는다). 이 장치는 서버 DB에 저장되는 문서 직접 입력(/knowledge/items)과 탭 에이전트 채팅(가계)에만 남는다.
 모든 값은 시험용 합성 값이다.
 """
 
@@ -26,7 +26,6 @@ GENERIC = "주민등록번호·카드·계좌번호·비밀번호는 AI 비서�
 TARGETS = [
     ("/ai-assistant/knowledge/items", lambda t: {"kind_label": "메모", "title": "x", "body_md": t}),
     ("/ai-assistant/knowledge/items", lambda t: {"kind_label": "메모", "title": t, "body_md": "x"}),
-    ("/care/agent/chat", lambda t: {"message": t}),
     ("/billing/agent/chat", lambda t: {"message": t}),
 ]
 
@@ -98,7 +97,7 @@ def test_non_target_path_is_not_scanned(client, family, fake):
 def test_non_json_body_keeps_router_422(client, family, fake):
     a, _, _ = family
     r = client.post(
-        "/care/agent/chat",
+        "/billing/agent/chat",
         content=b"not json at all",
         headers={**a, "content-type": "application/json"},
     )
@@ -116,7 +115,7 @@ def test_padding_bypass_is_rejected_with_413_and_no_llm_call(
     raw = '{"message": "주민번호 ' + RRN + '"' + (" " * (limit + 10) if pad == "space" else "")
     raw += (', "pad": "' + "x" * (limit + 10) + '"' if pad == "extra_field" else "") + "}"
     r = client.post(
-        "/care/agent/chat", content=raw.encode(), headers={**a, "content-type": "application/json"}
+        "/billing/agent/chat", content=raw.encode(), headers={**a, "content-type": "application/json"}
     )
     assert r.status_code == 413
     assert r.json() == {"code": "payload_too_large", "message": "요청이 너무 커요"}
@@ -127,11 +126,11 @@ def test_padding_bypass_is_rejected_with_413_and_no_llm_call(
 def test_secret_at_end_of_long_text_is_still_detected(client, family, fake, monkeypatch):
     a, _, _ = family
     allow_ai(client, a, monkeypatch)
-    r = client.post("/care/agent/chat", json={"message": "가" * 3900 + f" 카드 {CARD}"}, headers=a)
+    r = client.post("/billing/agent/chat", json={"message": "가" * 3900 + f" 카드 {CARD}"}, headers=a)
     assert r.status_code == 400
 
 
 def test_auth_failure_stays_401_not_400(client, fake):
-    r = client.post("/care/agent/chat", json={"message": f"카드 {CARD}"})
+    r = client.post("/billing/agent/chat", json={"message": f"카드 {CARD}"})
     assert r.status_code == 401 and r.json()["code"] == "token_required"
     assert fake.calls == []

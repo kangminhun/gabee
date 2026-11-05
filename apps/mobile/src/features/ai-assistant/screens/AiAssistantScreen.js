@@ -1,6 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -8,6 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { legacyStorageScope } from "@/shared/api/client";
 import { useAuth } from "@/shared/auth/AuthProvider";
 import AppHeader from "@/shared/components/AppHeader";
+import SoftBackdrop from "@/shared/components/SoftBackdrop";
 import { colors } from "@/theme";
 
 import AnswerView from "../components/AnswerView";
@@ -33,9 +33,9 @@ import mascot from "../../../../assets/images/gabee-mascot.png";
 /**
  * 홈: AI 채팅. 상태는 빈 화면 → (음성 입력) → 처리 중 → 답변/초안 승인 순으로 바뀐다.
  * 상단 ⋮ 는 기타 화면(가족 그룹·설정)으로 들어간다.
+ * emptyAction 은 빈 화면 인사말 아래에 붙는 요소(라우트에서 조립한다).
  */
-export default function AiAssistantScreen({ onBell, bellBadge }) {
-  const router = useRouter();
+export default function AiAssistantScreen({ onBell, bellBadge, emptyAction }) {
   const { messages, phase, readingSince, confirmDoubts, markAiEnabled, resolveConfirm, saveDescription, skipDescription, acceptSchedulePrompt, skipSchedulePrompt, send, sendPhoto, startListening, stopListening, editDraft, reset, load } = useChat();
   const voice = useVoiceInput({ onEnd: stopListening });
   const toggleMic = async () => {
@@ -143,7 +143,8 @@ export default function AiAssistantScreen({ onBell, bellBadge }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <AppHeader onMenu={() => setMenuOpen(true)} onNew={startNew} onMore={() => router.push("/more")} menuBadge={reviewCount > 0} onBell={onBell} bellBadge={bellBadge} />
+      <SoftBackdrop />
+      <AppHeader onMenu={() => setMenuOpen(true)} onNew={startNew} menuBadge={reviewCount > 0} onBell={onBell} bellBadge={bellBadge} />
       <Sidebar
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
@@ -171,6 +172,7 @@ export default function AiAssistantScreen({ onBell, bellBadge }) {
           {empty ? (
             <View style={styles.center}>
               <Text style={styles.hello}>{auth.user?.name ? `${auth.user.name}님, 무엇을 도와드릴까요?` : "무엇을 도와드릴까요?"}</Text>
+              {emptyAction}
             </View>
           ) : messages.length === 0 && listening ? (
             <View style={styles.center}>

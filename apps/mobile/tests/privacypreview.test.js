@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { maskedTotal, privacyCaption } from "../src/features/family-chat/privacyPreview.js";
-import { PANEL_NOTICE } from "../src/features/family-chat/privacyCopy.js";
 
 test("maskedTotal: 종류 구분 없이 0 보다 큰 개수만 더한다", () => {
   assert.equal(maskedTotal({ PHONE: 1, PLATE: 2, PERSON: 0 }), 3);
@@ -40,17 +39,15 @@ test("승인 정책: 답장 추천은 입력창에 넣기만 하고, 일정·할
   // 동의는 회원가입 때 받으므로 꺼짐 분기(동의 카드)가 없고 분석 버튼이 항상 있는 화면이다
   assert.doesNotMatch(panel, /if \(!settings\.enabled\)/);
   assert.ok(panel.indexOf('testID="chat-ai-analyze"') > 0);
-  // 켜진 상태에는 상시 안내문이 분석 버튼 위에 있다(문구는 privacyCopy 상수)
-  assert.match(panel, /\{PANEL_NOTICE\}/);
-  assert.ok(panel.indexOf("{PANEL_NOTICE}") < panel.indexOf('testID="chat-ai-analyze"'));
-  assert.match(PANEL_NOTICE, /바로 AI로 전달돼요/);
+  // 패널에는 상시 안내문이 없다(개인정보 안내는 마이 > 가비 AI 이용 안내와 동의 상세에 있다)
+  assert.doesNotMatch(panel, /PANEL_NOTICE|chat-ai-notice/);
   // 결과 아래 가려진 개수 표시는 유지
   assert.match(panel, /privacyCaption\(analysis\.meta\?\.privacy\)/);
   // 답장·주제 추천은 버튼이 없고 분석 결과에서만 나온다(별도 AI 호출 없음)
   assert.doesNotMatch(panel, /suggestReplies|suggestTopics|run\("(replies|topics)"/);
   assert.match(panel, /onPick=\{pickText\}/);
   // 일정·할 일 등록은 사용자가 누르는 핸들러에 연결돼 있고 effect 에서 부르지 않는다
-  assert.match(panel, /onPress=\{\(\) => register\(i, c\)\}/);
+  assert.match(panel, /onPress=\{\(\) => register\(c\)\}/);
   assert.match(panel, /onRegister=\{\(\) => registerTodo\(i, t\)\}/);
   assert.doesNotMatch(panel.slice(panel.indexOf("useEffect"), panel.indexOf("useEffect") + 150), /register/);
 });

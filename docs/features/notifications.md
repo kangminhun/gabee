@@ -6,7 +6,7 @@
 ## 서버 (구현됨)
 
 - `app/shared/notifications.py`: 모델 `Notification`(테이블 `notifications`), 분류 `KINDS`, 기록 함수 `notify()`.
-  - 받는 사람마다 한 줄. 그룹 구성원이 아닌 사람과 행동한 본인은 건너뛰고, 같은 사람은 한 번만 받는다.
+  - 받는 사람마다 한 줄. 그룹 구성원이 아닌 사람과 행동한 본인은 건너뛰고, 같은 사람은 한 번만 받는다. `group_id=None`(개인 알림)이면 구성원 확인 없이 받는 사람에게 남기고, 목록·읽음 조회도 개인 알림은 본인에게 항상 보인다.
   - 저장이 실패해도 예외를 밖으로 내지 않는다(savepoint 안에서 저장). 알 수 없는 분류는 `ValueError`.
   - 커밋은 부르는 기능이 한다.
 - `app/features/notifications/`: 내 알림 API (항상 로그인한 본인 것만, 지금도 구성원인 그룹의 알림만).
@@ -22,14 +22,38 @@
   - `join_requested`: 새 가입 요청이 만들어졌을 때 그룹 관리자(owner/admin)에게. 같은 사람의 중복 신청(기존 대기 요청을 돌려주는 경로)에서는 알림을 만들지 않는다.
   - `join_approved`: 승인되었을 때 신청자에게.
   - 가입 거절은 알림이 없다(신청자가 아직 구성원이 아니라 알림함에 남지 않는다. 신청자는 기존 대기 화면에서 결과를 본다).
-- 2차로 미룬 것: 일정·가계·돌봄·AI 기록·구성원 변경.
+- 고객센터(`kind=support`, `admin/service.py`에서 `notify()` 호출)
+  - `ticket_answered`: 관리자가 답변을 저장하면 문의를 보낸 사람에게. `notifications.group_id` 가 비어 있는 개인 알림이라 가족이 없는 사용자도, 가족을 옮긴 사용자도 받는다(Alembic 리비전 `5b7c1d9e3a46`, NOT NULL 완화만).
+- 일정(`kind=schedule`, `schedule/together.py`에서 `notify()` 호출, 대상은 `target_type=schedule_request`)
+  - `request_received`("같이해요가 도착했어요"): 같이해요를 보내거나, 받는 사람을 바꿔 새로 든 사람에게. 이미 받은 사람에게는 다시 가지 않는다.
+  - `request_answered`("같이해요에 답이 왔어요"): 받는 사람이 처음 답하거나 답을 바꿨을 때 보낸 사람에게. 같은 답을 다시 보내면 알림이 없다. 수락·거절 여부와 답한 사람은 문구에 담지 않는다.
+  - 알림을 눌러도 이동하는 화면은 아직 없다(읽음 처리만).
+- 푸시 설정·토큰 API(푸시 1단계 서버 A, 발송은 서버 B 에서 연결)
+  - `GET`·`PUT /notifications/push-settings`: 내 푸시 설정(켜기·끄기 `enabled`, 내용 표시 방식 `preview_mode` full/sender/hidden, 끈 분류 `muted_kinds`, 방해금지 `quiet_start`·`quiet_end`). 저장한 적이 없으면 기본값(줄을 만들지 않는다). 방해금지 시작·끝은 둘 다 있거나 둘 다 없어야 한다(아니면 422).
+  - `PUT /notifications/push-token`(204): 이 기기의 Expo 푸시 토큰 등록. 같은 토큰이 이미 있으면 소유자·정보를 갱신한다(기기를 다른 사람이 쓰면 소유자가 옮겨 간다). 형식이 다르면 422. `DELETE /notifications/push-token`(204): 내 토큰만 해제(없어도 204).
+- 푸시 발송(푸시 1단계 서버 B, `app/shared/push.py`, 결정 `docs/adr/0012-push-via-expo.md`)
+  - `PUSH_ENABLED`(기본 false)를 켜면 `notify()` 가 알림을 저장한 **커밋 뒤에만** Expo 푸시 API 로 보낸다(롤백이면 나가지 않는다). 백그라운드 스레드에서 한 번에 100개씩, 타임아웃 5초, 재시도 없음. 푸시 실패는 알림함 저장·원래 기능에 영향이 없다.
+  - 푸시에는 알림 제목(고정 문구)과 이동용 `data`(`notification_id`·`kind`·`event`·`target_type`·`target_id`)만 담고 본문은 보내지 않는다. 토큰은 로그에 남기지 않는다.
+  - 보내기 전에 받는 사람마다 푸시 설정을 적용한다: 푸시를 껐거나, 그 분류를 껐거나, 방해금지 시간(한국 시간 기준, 자정을 넘기는 구간 포함, 끝 시각은 미포함)이면 뺀다. 행동한 본인은 `notify()` 단계에서 이미 빠진다. 기기가 여러 개면 모두 받는다.
+  - Expo 가 `DeviceNotRegistered` 로 응답한 토큰은 `push_tokens` 에서 지운다.
+  - `push_only()` 는 알림함에 저장하지 않고 푸시만 보낸다(소통 메시지용, 2단계에서 연결).
+- 앱 푸시(푸시 1단계 앱, 결정 `docs/adr/0012-push-via-expo.md`)
+  - `features/notifications/PushBootstrap.js`: 로그인하면 안드로이드 알림 채널(`default`)을 만들고 권한을 요청한 뒤(처음이면 안내 문구 후 시스템 창) Expo 푸시 토큰을 받아 `PUT /notifications/push-token` 으로 등록한다. 거절·오류·Expo Go·에뮬레이터 실패는 조용히 넘기고 알림함은 그대로 쓴다. 웹에서는 아무것도 하지 않는다.
+  - 로그아웃 직전(세션이 살아 있을 때) `shared/auth/signOutHooks.js` 의 `onBeforeSignOut` 로 `DELETE /notifications/push-token` 을 부른다(실패·3초 초과해도 로그아웃은 계속).
+  - 앱이 켜져 있을 때 오는 푸시는 상단 배너로 보이고, 푸시를 누르면 알림함(`/notifications`)으로 이동한다(분류별 이동은 후속).
+  - 마이 > 알림설정(`/push-settings`, `screens/PushSettingsScreen.js`): 푸시 켜기·끄기, 분류별 켜기·끄기, 메시지 내용 표시 방식(내용 보이기·보낸 사람만·숨기기, 소통 푸시에 적용), 방해금지(밤 10시~아침 7시 고정, 직접 시간 고르기는 후속). 바꾸는 즉시 저장하고 실패하면 되돌린다.
+  - 개발용 빌드(development build)가 필요하다(Expo Go 에서는 안드로이드 원격 푸시가 안 된다). 안드로이드는 Firebase FCM 설정(`google-services.json` → `android.googleServicesFile`)과 EAS 에 올린 FCM 키가 있어야 푸시를 받는다. 이 설정은 Firebase 프로젝트 소유자가 정해지면 추가한다(아직 없음).
+- 2차로 미룬 것: 가계·돌봄·AI 기록·구성원 변경.
 
 ## 앱
 
 - `features/notifications/`: `api.js`(목록·개수·읽음·전부 읽음), `kinds.js`(분류별 이름·아이콘·색과 알림을 눌렀을 때 이동 경로 `routeFor`), `format.js`(배지 글자·상대 시각·개수 실패 처리), `useUnread.js`(안 읽은 개수 훅, 못 읽으면 0), `screens/NotificationsScreen.js`, `components/NotificationRow.js`.
 - 홈(AI 채팅) 상단 종 아이콘과 숫자 배지(`AppHeader`의 `onBell`·`bellBadge`). 연결은 라우트 `app/(tabs)/chat.js`에서 한다(기능끼리 서로를 import 하지 않기 위해). 누르면 `/notifications` 화면이 열린다.
-- 알림 화면: 분류 칩(전체·일정·가계·돌봄·가족·기록), 안 읽은 알림은 굵은 제목과 점, 누르면 읽음 처리 후 이동(가입 요청 → `/family-requests`, 가입 승인 → `/family`, 그 외는 읽음만), "모두 읽음"(현재 분류만), "더 보기"로 다음 페이지, 빈 목록·불러오기 실패(다시 시도) 안내.
+- 알림 화면: 분류 칩(전체·일정·지갑·안부. 가족·기록 알림은 칩 없이 "전체"에서만 보인다), 제목·부제·칩은 가운데 정렬, 안 읽은 알림은 굵은 제목과 점, 누르면 읽음 처리 후 이동(가입 요청 → `/family-requests`, 가입 승인 → `/family`, 그 외는 읽음만), "모두 읽음"(현재 분류만), "더 보기"로 다음 페이지, 빈 목록·불러오기 실패(다시 시도) 안내.
 - 개수는 홈 화면에 돌아올 때마다 다시 읽는다(폴링·폰 푸시 없음). 못 읽으면 배지만 숨긴다.
+
+## 고객센터 답변 알림(앱, 2026-11)
+- 분류 `support`("고객센터", 알림 칩은 두지 않고 "전체"에서만 보임)와 이동 규칙(`routeFor` → `/support?tab=mine`)을 앱에 추가했다. 서버는 관리자가 답변을 저장할 때(`admin/service.update_support`) `notify(group_id=None, kind="support", event="ticket_answered")` 로 보낸 사람에게만 남긴다. 새 답변이나 고친 답변일 때만 보내고(같은 답변을 다시 저장하거나 상태만 바꾸면 없음), 문구는 고정("문의에 답변이 달렸어요")이며 문의 제목·내용·답변은 담지 않는다.
 
 ## 시험
 

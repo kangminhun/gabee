@@ -1,7 +1,7 @@
 """knowledge_items family_user_ids
 
 Revision ID: 7b3d9e1a4c52
-Revises: f06220eb955a
+Revises: 7c1b63d81448
 Create Date: 2026-11-02 16:52:40.797676
 
 기록(knowledge_items)에 "글에 등장한 가족 구성원 user_id 목록"(JSON 문자열 배열, nullable) 칸 하나를 추가한다(expand).
@@ -17,7 +17,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "7b3d9e1a4c52"
-down_revision: str | Sequence[str] | None = "f06220eb955a"
+down_revision: str | Sequence[str] | None = "7c1b63d81448"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

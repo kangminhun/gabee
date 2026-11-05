@@ -211,9 +211,6 @@ NO_GROUP_OK = {
     ("POST", "/ai-assistant/chat"),
     # 가족 그룹과 무관한 공개 정보(구독 서비스 목록 등)
     ("GET", "/billing/subscriptions/catalog"),
-    # 위치 공유 동의는 사용자 본인 설정이다(그룹 데이터 아님)
-    ("GET", "/care/location/consent"),
-    ("PUT", "/care/location/consent"),
     # 테스터 동의는 정식 계정(Bearer)의 본인 설정이다(그룹 데이터 아님, 레거시 토큰은 401)
     ("PUT", "/family-group/auth/me/tester-consent"),
     # 알림함은 로그인한 본인의 알림만 다룬다. 가족이 없어도 빈 목록이며 그룹 id 를 요청에서 받지 않는다
@@ -221,6 +218,24 @@ NO_GROUP_OK = {
     ("GET", "/notifications/unread-count"),
     ("POST", "/notifications/read-all"),
     ("POST", "/notifications/{notification_id}/read"),
+    # 서비스 관리자 경로는 가족 데이터가 아니다. 권한은 require_operator("service_admin") 허용 목록이 정한다(admin/tests 에서 401·403 확인)
+    ("GET", "/admin/me"),
+    ("GET", "/admin/members"),
+    ("GET", "/admin/groups"),
+    ("GET", "/admin/features"),
+    ("GET", "/admin/ai-usage"),
+    ("GET", "/admin/support"),
+    ("PATCH", "/admin/support/{ticket_id}"),
+    # 운영 관리자 조회 경로도 가족 데이터가 아니다(요청 지표·오류 이벤트). 권한은 require_operator("ops_admin") 허용 목록이 정한다
+    # (ops_admin/tests 에서 401·403 확인)
+    ("GET", "/admin/ops/summary"),
+    ("GET", "/admin/ops/apis"),
+    ("GET", "/admin/ops/infra"),
+    ("GET", "/admin/ops/errors"),
+    ("GET", "/admin/ops/errors/{event_id}"),
+    # 문의·신고는 로그인한 본인이 보내고 본인 것만 본다. 가족이 없어도 보낼 수 있어야 한다(가족 만들기 문의 등)
+    ("POST", "/support/tickets"),
+    ("GET", "/support/tickets/mine"),
 }
 
 
@@ -295,7 +310,6 @@ SAMPLE_AUTH_PATHS = [
     ("POST", "/family-chat/messages"),
     ("GET", "/schedule/events"),
     ("GET", "/billing/expenses"),
-    ("GET", "/care/records"),
     ("GET", "/ai-assistant/knowledge/items"),
     ("POST", "/ai-assistant/chat"),
     ("GET", "/family-group/me"),
@@ -554,13 +568,6 @@ CROSS = [
     ("GET", "/billing/summary", {"params": {"month": MONTH}}, (200,)),
     ("GET", "/billing/settlement", {"params": {"month": MONTH}}, (200,)),
     ("GET", "/billing/subscriptions", {}, (200,)),
-    # --- care
-    ("DELETE", "/care/items/{care_item_id}", {}, (403, 404)),
-    ("PUT", "/care/items/{care_item_id}/entry", {"json": {"done": True}}, (403, 404)),
-    ("DELETE", "/care/items/{care_item_id}/entry", {"_setup": ["care_entry"]}, (403, 404)),
-    ("GET", "/care/records", {}, (200,)),
-    ("GET", "/care/daily", {}, (200,)),
-    ("GET", "/care/locations/latest", {}, (200,)),
     # --- ai-assistant / knowledge
     ("GET", "/ai-assistant/knowledge/items", {}, (200,)),
     ("GET", "/ai-assistant/knowledge/items/{knowledge_item_id}", {}, (403, 404)),
@@ -680,9 +687,6 @@ def _setup(api, fam: Family, s: dict, name: str) -> None:
         pending = r.json()["pending"]
         assert pending, r.json()
         s["plan_due"] = pending[0]["due_date"]
-    elif name == "care_entry":
-        r = api.put(f"/care/items/{s['care_item_id']}/entry", json={"done": True}, headers=h)
-        assert r.status_code == 200, r.text
     elif name == "settlement_ready":
         s.update(fresh(api, fam, "settlement_ready"))
         board = api.get("/billing/settlement", params={"month": this_month()}, headers=h).json()
@@ -931,7 +935,6 @@ def test_pending_join_request_user_has_no_group_access(api, world):
         "/family-chat/messages",
         "/schedule/events",
         "/billing/expenses",
-        "/care/records",
         "/ai-assistant/knowledge/items",
     ):
         r = api.get(path, headers=p.headers)
@@ -954,13 +957,11 @@ def test_stale_active_group_without_membership_is_blocked(api, world):
         ("POST", "/family-chat/messages", {"json": {"text": "x"}}),
         ("GET", "/schedule/events", {}),
         ("GET", "/billing/expenses", {}),
-        ("GET", "/care/records", {}),
         ("GET", "/ai-assistant/knowledge/items", {}),
         ("POST", "/ai-assistant/chat", {"json": {"message": "안녕"}}),
         ("POST", "/ai-assistant/knowledge/ask", {"json": {"question": "x"}}),
         ("POST", "/schedule/agent", {"json": {"text": "x", "channel": "family"}}),
         ("POST", "/billing/agent/chat", {"json": {"message": "x"}}),
-        ("POST", "/care/agent/chat", {"json": {"message": "x"}}),
     ]:
         r = api.request(method, path, headers=victim.headers, **kwargs)
         assert r.status_code == 403 and r.json()["code"] == "not_member", (
@@ -1262,63 +1263,6 @@ def test_settlement_manager_change_only_manager_or_group_owner(api, perm):
     assert r.status_code == 403
 
 
-def _point(lat=37.5, lng=127.0):
-    from datetime import UTC, datetime
-
-    return {"lat": lat, "lng": lng, "recorded_at": datetime.now(UTC).isoformat()}
-
-
-def test_location_sharing_requires_own_consent(api, perm):
-    h = perm.third.headers
-    r = api.post("/care/locations", json={"points": [_point()]}, headers=h)
-    assert r.status_code == 403 and r.json()["code"] == "consent_required", r.text
-    # 다른 구성원의 동의는 내 것이 아니다
-    assert (
-        api.put(
-            "/care/location/consent", json={"consent": True}, headers=perm.owner.headers
-        ).status_code
-        == 200
-    )
-    assert api.post(
-        "/care/locations", json={"points": [_point()]}, headers=perm.owner.headers
-    ).status_code in (200, 201)
-    r = api.post("/care/locations", json={"points": [_point()]}, headers=h)
-    assert r.status_code == 403 and r.json()["code"] == "consent_required"
-    # 동의를 철회하면 다시 막힌다
-    assert (
-        api.put(
-            "/care/location/consent", json={"consent": False}, headers=perm.owner.headers
-        ).status_code
-        == 200
-    )
-    assert (
-        api.post(
-            "/care/locations", json={"points": [_point()]}, headers=perm.owner.headers
-        ).status_code
-        == 403
-    )
-
-
-def test_location_of_other_family_is_never_visible(api, world):
-    b = world.b
-    assert (
-        api.put(
-            "/care/location/consent", json={"consent": True}, headers=b.member.headers
-        ).status_code
-        == 200
-    )
-    assert api.post(
-        "/care/locations",
-        json={"points": [_point(37.123456, 127.654321)]},
-        headers=b.member.headers,
-    ).status_code in (200, 201)
-    mine = api.get("/care/locations/latest", headers=b.owner.headers)
-    assert "37.123456" in mine.text  # 같은 가족에게는 보인다(동의한 사람의 위치)
-    for who in (world.a.owner, world.a.member, world.loner):
-        r = api.get("/care/locations/latest", headers=who.headers)
-        assert "37.123456" not in r.text and "127.654321" not in r.text and "비이" not in r.text
-
-
 def test_formal_account_bearer_auth_and_legacy_token_boundaries(api, monkeypatch):
     """정식 회원은 Bearer 로만, 익명 계정은 레거시 토큰으로만. 레거시 인증을 끄면 익명 토큰은 401."""
     signup = api.post(
@@ -1376,7 +1320,6 @@ def test_agent_confirm_token_is_bound_to_user_family_tab_and_single_use(api, fak
     for headers, path in [
         (perm.third.headers, "/billing/agent/confirm"),
         (other.owner.headers, "/billing/agent/confirm"),
-        (perm.owner.headers, "/care/agent/confirm"),
     ]:
         rr = api.post(path, json={"token": token}, headers=headers)
         assert rr.status_code in (400, 401, 403, 404), (path, rr.status_code, rr.text)
@@ -1455,7 +1398,6 @@ AI_CASES = [
         "/billing/agent/chat",
         {"message": "이번 달 지출 알려줘"},
     ),
-    AiCase("care-agent", "care_agent", "POST", "/care/agent/chat", {"message": "오늘 돌봄 알려줘"}),
 ]
 AI_IDS = [c.name for c in AI_CASES]
 
@@ -1676,6 +1618,7 @@ OUTBOUND_FILES = {
     "shared/llm/jev.py": "Jev(TypeSafe) 외부 서비스 래퍼 — 아래 xfail 참고",
     "features/family_group/social_providers.py": "소셜 로그인 공급자 서버 호출(AI 아님, 로그인 전용)",
     "shared/mailer.py": "인증·비밀번호 재설정 메일 SMTP 발송(AI 아님)",
+    "features/ops_admin/infra_service.py": "Cloud Run 메타데이터·Cloud Run Admin·Cloud Monitoring 읽기 전용 조회(AI 아님, 개인 데이터 전송 없음, 운영자 조회 시에만)",
 }
 LLM_CALLER_FILES = {
     "features/family_chat/ai_service.py": "ai_guard.run",
@@ -1683,7 +1626,6 @@ LLM_CALLER_FILES = {
     "features/schedule/agent/suggest.py": "ai_guard.run",
     "features/billing/agent.py": "agent_guard.run_turn",
     "features/family_chat/agent.py": "agent_guard.run_turn",
-    "features/care/agent.py": "agent_guard.run_turn",
 }
 _OUTBOUND = re.compile(
     r"\bhttpx\.(post|get|put|patch|delete|request|stream|Client|AsyncClient)\b|from httpx import"
@@ -1916,7 +1858,7 @@ def test_schedule_agent_masks_user_text_and_event_titles(api, fake):
 def test_tab_agent_question_text_is_masked(api, fake):
     fam = new_family(api, "탭질문", "TABQ")
     _enable_ai(api, fam)
-    for path in ("/billing/agent/chat", "/care/agent/chat"):
+    for path in ("/billing/agent/chat",):
         fake.reset()
         text = f"내 번호 {PHONE} 메일 {EMAIL} 주민번호 {RRN} 카드 {CARD} 알려줘"
         r = api.post(
@@ -2548,7 +2490,7 @@ def test_known_integer_overflow_inputs_return_500(api, fake, world, name, method
             "/ai-assistant/knowledge/items",
             {"json": {"kind_label": "메모", "title": "t", "body_md": BIG * 20}},
         ),
-        ("long-path", "GET", "/care/items/" + "a" * 5000 + "/entry", {}),
+        ("long-path", "GET", "/schedule/events/" + "a" * 5000, {}),
         (
             "long-header-token",
             "GET",
