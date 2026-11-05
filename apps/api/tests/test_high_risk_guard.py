@@ -115,7 +115,9 @@ def test_padding_bypass_is_rejected_with_413_and_no_llm_call(
     raw = '{"message": "주민번호 ' + RRN + '"' + (" " * (limit + 10) if pad == "space" else "")
     raw += (', "pad": "' + "x" * (limit + 10) + '"' if pad == "extra_field" else "") + "}"
     r = client.post(
-        "/billing/agent/chat", content=raw.encode(), headers={**a, "content-type": "application/json"}
+        "/billing/agent/chat",
+        content=raw.encode(),
+        headers={**a, "content-type": "application/json"},
     )
     assert r.status_code == 413
     assert r.json() == {"code": "payload_too_large", "message": "요청이 너무 커요"}
@@ -126,7 +128,9 @@ def test_padding_bypass_is_rejected_with_413_and_no_llm_call(
 def test_secret_at_end_of_long_text_is_still_detected(client, family, fake, monkeypatch):
     a, _, _ = family
     allow_ai(client, a, monkeypatch)
-    r = client.post("/billing/agent/chat", json={"message": "가" * 3900 + f" 카드 {CARD}"}, headers=a)
+    r = client.post(
+        "/billing/agent/chat", json={"message": "가" * 3900 + f" 카드 {CARD}"}, headers=a
+    )
     assert r.status_code == 400
 
 

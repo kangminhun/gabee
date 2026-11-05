@@ -7,7 +7,7 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
-from .. import family_names
+from .. import family_names, reminders
 from . import service
 
 TOOL_SPECS = [
@@ -72,6 +72,29 @@ TOOL_SPECS = [
             "required": ["item_id", "candidate_id", "same_person"],
         },
     },
+    {
+        "name": "resolve_reminder",
+        "description": "시스템 안내의 '챙길 일' 목록에 있는 한 건에 대한 사용자의 답을 반영한다. 사용자가 답한 뒤에만 부른다. "
+        "action: schedule(일정으로 잡아 달라고 함) · done(이미 했다고 함) · redo_today(아직 안 했으니 오늘 일정으로 다시 잡아 달라고 함) · "
+        "dismiss(그만 알려 달라고 함). 사용자가 답하지 않았으면 절대 부르지 않는다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "reminder_id": {"type": "string"},
+                "action": {"type": "string", "enum": list(reminders.ACTIONS)},
+            },
+            "required": ["reminder_id", "action"],
+        },
+    },
+    {
+        "name": "set_reminders",
+        "description": "먼저 챙겨주기(문서 날짜 알림)를 사용자가 켜거나 꺼 달라고 분명히 말했을 때만 부른다. 끄면 앱을 열 때 먼저 말하지 않는다.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"enabled": {"type": "boolean"}},
+            "required": ["enabled"],
+        },
+    },
 ]
 
 
@@ -90,6 +113,17 @@ def resolve_name_check(
 ) -> dict:
     service.resolve_name_check(db, group_id, item_id, candidate_id, bool(same_person))
     return {"done": True, "same_person": bool(same_person)}
+
+
+def resolve_reminder(
+    db: Session, group_id: str, user_id: str, reminder_id: str, action: str
+) -> dict:
+    return reminders.resolve(db, group_id, user_id, reminder_id, action)
+
+
+def set_reminders(db: Session, user_id: str, enabled: bool) -> dict:
+    reminders.set_enabled(db, user_id, bool(enabled))
+    return {"done": True, "enabled": bool(enabled)}
 
 
 def _day(value: str | None) -> date | None:

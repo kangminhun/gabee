@@ -25,6 +25,7 @@ from app.shared.llm.chat_model import PostChatModel, to_langchain_messages
 from .. import (
     agents,
     limits,  # noqa: F401  (limits: 어시스턴트 호출 한도를 따로 세도록 등록)
+    reminders,
 )
 from . import rag_graph, service, tools
 
@@ -68,6 +69,14 @@ NAME_CHECK_NOTE = (
     "사용자에게 같은 사람인지 한 번만 물어보세요(질문과 상관없는 대화라면 짧게 덧붙이세요). 사용자가 답하면 resolve_name_check 로 반영하세요. "
 )
 
+# 앱을 열 때 가비가 먼저 한 말(일정으로 잡을까요 / 미리 알림 / 하셨나요)에 사용자가 채팅으로 답하는 경우
+REMINDER_NOTE = (
+    "사용자에게 최근 먼저 물어본 '챙길 일'이 있어요(id | 일 이름 | 날짜 | 물어본 내용):\n{lines}\n"
+    "사용자가 이 중 하나에 답하면(예: '응 잡아줘', '했어', '아직이야 오늘로 다시 잡아줘', '그만 알려줘') resolve_reminder 로 반영하고 "
+    "처리한 내용을 한 문장으로 알려 주세요. 사용자가 답하지 않았다면 이 목록을 꺼내지 마세요. "
+    "알림을 켜거나 꺼 달라고 분명히 말하면 set_reminders 를 쓰세요. "
+)
+
 WEEKDAYS = "월화수목금토일"
 
 
@@ -83,7 +92,10 @@ def today_note(now: datetime | None = None) -> str:
 
 
 def system_prompt(
-    with_agents: bool = False, now: datetime | None = None, name_checks: int = 0
+    with_agents: bool = False,
+    now: datetime | None = None,
+    name_checks: int = 0,
+    reminder_lines: str = "",
 ) -> str:
     return (
         SYSTEM_PROMPT
@@ -91,6 +103,7 @@ def system_prompt(
         + (SENSITIVE_MASKED_NOTE if settings.chat_include_sensitive else SENSITIVE_HIDDEN_NOTE)
         + (agents.PROMPT_NOTE if with_agents else "")
         + (NAME_CHECK_NOTE.format(n=name_checks) if name_checks else "")
+        + (REMINDER_NOTE.format(lines=reminder_lines) if reminder_lines else "")
     )
 
 
@@ -127,7 +140,9 @@ def _bool_arg(value) -> bool:
     raise ValueError("same_person 은 true 또는 false 여야 해요")
 
 
-def _run_tool(db: Session, group_id: str, name: str, args: dict) -> dict:
+def _run_tool(
+    db: Session, group_id: str, name: str, args: dict, user_id: str | None = None
+) -> dict:
     if name == "search_knowledge":
         allowed = {"query", "top_k", "kind_label", "date_from", "date_to", "member"}
         return tools.search_knowledge(
@@ -160,6 +175,14 @@ def _run_tool(db: Session, group_id: str, name: str, args: dict) -> dict:
             str(args.get("item_id", "")),
             str(args.get("candidate_id", "")),
             _bool_arg(args.get("same_person")),
+        )
+    if name in ("resolve_reminder", "set_reminders"):
+        if user_id is None:
+            raise ValueError("로그인한 사용자가 있어야 해요")
+        if name == "set_reminders":
+            return tools.set_reminders(db, user_id, _bool_arg(args.get("enabled")))
+        return tools.resolve_reminder(
+            db, group_id, user_id, str(args.get("reminder_id", "")), str(args.get("action", ""))
         )
     raise ValueError(f"알 수 없는 함수: {name}")
 
@@ -263,7 +286,7 @@ def _handle_calls(
                 direct = (call["name"], data, made)
                 result.confirmations.extend(cards)
             else:
-                data = _run_tool(db, group_id, call["name"], args)
+                data = _run_tool(db, group_id, call["name"], args, user.id if user else None)
             err = False
         except (ValueError, ApiError, TypeError) as e:
             data, err = {"error": str(e)}, True
@@ -278,6 +301,13 @@ def _handle_calls(
             outputs, _direct_text(direct)
         )  # 에이전트의 답을 그대로(메인 모델 호출 1번 절약)
     return rag_graph.ToolRound(outputs)
+
+
+def _reminder_lines(db: Session, group_id: str, user: User | None) -> str:
+    """이 사용자에게 최근 먼저 물어본 챙길 일 줄들(없으면 빈 글)."""
+    if user is None:
+        return ""
+    return reminders.note_lines(reminders.pending_for_chat(db, group_id, user.id))
 
 
 def ask(
@@ -307,7 +337,11 @@ def ask(
             post=post,
             llm_model=settings.llm_model,
             max_tokens=1024,
-            system=system_prompt(with_agents, name_checks=service.count_name_checks(db, group_id)),
+            system=system_prompt(
+                with_agents,
+                name_checks=service.count_name_checks(db, group_id),
+                reminder_lines=_reminder_lines(db, group_id, user),
+            ),
             tools=tools.TOOL_SPECS + (agents.tool_specs() if with_agents else []),
         )
         run = rag_graph.Run(

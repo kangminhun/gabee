@@ -18,7 +18,7 @@ from app.shared.config import settings
 from app.shared.db import SessionLocal
 from app.shared.errors import ApiError
 
-from . import family_names
+from . import family_names, reminders
 from . import repository as repo
 from .ingest import converters, masking
 from .ingest import service as ingest_service
@@ -80,6 +80,17 @@ def process_file(photo_id: str, group_id: str, user_id: str, data: bytes, filena
         repo.set_status(db, photo_id, status)
 
 
+def _plan_reminders(photo_id: str, group_id: str, user_id: str) -> None:
+    """저장된 기록에서 챙길 일을 뽑는다(설정이 켜진 경우). 실패해도 파일은 그대로 저장된 상태로 둔다."""
+    if not settings.ingest_reminders:
+        return
+    try:
+        with SessionLocal() as db:
+            reminders.plan(db, group_id, user_id, photo_id)
+    except Exception as e:  # noqa: BLE001  내용이 로그에 남지 않게 종류만 적는다
+        logger.warning("챙길 일을 뽑지 못했어요 id=%s 종류=%s", photo_id, type(e).__name__)
+
+
 def _process_once(
     photo_id: str, group_id: str, user_id: str, data: bytes, filename: str
 ) -> tuple[str, bool]:
@@ -102,6 +113,7 @@ def _process_once(
             knowledge_service.ingest(
                 db, group_id, user_id, item_id=photo_id, **from_ingest.to_item(result)
             )
+        _plan_reminders(photo_id, group_id, user_id)
         return ("needs_review" if from_ingest.needs_review(result) else "analyzed"), False
     except Exception as e:  # noqa: BLE001  내용이 로그에 남지 않게 종류만 적는다
         logger.error("파일 처리에 실패했어요 id=%s 종류=%s", photo_id, type(e).__name__)

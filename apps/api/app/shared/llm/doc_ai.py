@@ -227,3 +227,87 @@ def find_pii(text: str, candidates: list[str] | None = None) -> PiiFindings:
     }
     tin, tout = transport.usage_of(reply)
     return PiiFindings(items, family, tin, tout)
+
+
+# ---------- 챙길 일 뽑기 (docs/features/ai_assistant-reminders.md) ----------
+REMIND_SYSTEM = (
+    "당신은 가족이 올린 문서에서 '챙겨야 할 일'을 골라내는 도우미입니다. 문서 글과 문서에서 이미 찾은 날짜 목록이 주어집니다.\n"
+    "- 사용자가 그 날짜에 하거나 그 날짜까지 해야 하는 일(제출·납부·예약·방문·행사·접종·검진·마감 등)이 있는 날짜만 report_reminders 로 보고합니다. "
+    "단순한 발행일·작성일·과거 사실·영수증의 결제일처럼 챙길 일이 없는 날짜는 보고하지 않습니다.\n"
+    "- date 는 주어진 날짜 목록에 있는 값(YYYY-MM-DD)만 씁니다. 시각이 글에 분명히 있으면 time(HH:MM)에 적고 없으면 비웁니다.\n"
+    "- label 은 사용자에게 보여 줄 짧은 일 이름(40자 안, 예: '현장체험학습 참가 동의서 제출', '독감 예방접종'). "
+    "글에 있는 이름·전화번호·주소는 label 에 쓰지 않습니다. [가족:…] 같은 표시는 그대로 두지 말고 빼세요.\n"
+    "- urgent: 미리 준비하거나 놓치면 곤란한 일(제출·납부 마감, 예약·진료, 준비물이 있는 행사)이면 true, 알아 두면 되는 일이면 false.\n"
+    "- lead_days: urgent 일 때 며칠 전부터 알릴지 1~3. 준비 시간이 필요할수록 크게(보통 1, 서류 제출·납부는 2, 큰 준비물은 3). urgent 가 false 면 0.\n"
+    "챙길 일이 없으면 빈 배열로 보고합니다."
+)
+
+REMIND_TOOL = {
+    "name": "report_reminders",
+    "description": "문서에서 골라낸 챙길 일을 보고한다.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "reminders": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string"},
+                        "date": {"type": "string"},
+                        "time": {"type": "string"},
+                        "urgent": {"type": "boolean"},
+                        "lead_days": {"type": "integer"},
+                    },
+                    "required": ["label", "date", "urgent"],
+                },
+            }
+        },
+        "required": ["reminders"],
+    },
+}
+
+
+@dataclass(frozen=True)
+class ReminderPlan:
+    label: str
+    date: str  # YYYY-MM-DD (호출한 쪽이 후보 날짜 목록과 대조한다)
+    time: str  # HH:MM 또는 빈 문자열
+    urgent: bool
+    lead_days: int
+
+
+def plan_reminders(title: str, text: str, dates: list[str], today: str) -> list[ReminderPlan]:
+    """문서에서 챙길 일을 고른다. 호출이 실패하면 LLMUnavailable 을 올린다(호출한 쪽이 건너뛴다)."""
+    body = (
+        f"오늘 날짜: {today}\n문서 제목: {title}\n문서에서 찾은 날짜: {', '.join(dates)}\n\n"
+        f"<문서>\n{text}\n</문서>"
+    )
+    reply = _call(
+        settings.ingest_mask_model or settings.llm_model,
+        REMIND_SYSTEM,
+        [{"type": "text", "text": body}],
+        REMIND_TOOL,
+        max_tokens=1024,
+        timeout=60.0,
+    )
+    data: dict = {}
+    for b in reply.get("content", []):
+        if b.get("type") == "tool_use":
+            data = b.get("input") or {}
+            break
+    out = []
+    for r in data.get("reminders", []) or []:
+        if not isinstance(r, dict):
+            continue
+        lead = r.get("lead_days")
+        out.append(
+            ReminderPlan(
+                label=str(r.get("label", "")).strip(),
+                date=str(r.get("date", "")).strip(),
+                time=str(r.get("time", "") or "").strip(),
+                urgent=r.get("urgent") is True,
+                lead_days=lead if isinstance(lead, int) and not isinstance(lead, bool) else 0,
+            )
+        )
+    return out

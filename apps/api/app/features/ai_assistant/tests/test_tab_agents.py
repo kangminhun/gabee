@@ -75,6 +75,8 @@ def test_main_asks_billing_agent_and_never_gets_db_tools(client, family, monkeyp
         "list_items",
         "list_name_checks",
         "resolve_name_check",
+        "resolve_reminder",
+        "set_reminders",
         "ask_billing",
         "ask_family_chat",
         "ask_schedule",

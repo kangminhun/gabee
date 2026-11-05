@@ -19,6 +19,7 @@ for _name in ("MAIL_BACKEND", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_F
 # 개발자의 .env 에 업로드 Claude 읽기·가리기를 켜 두어도 시험은 가짜 OCR·규칙 가리기만 쓴다(켠 경로의 시험은 각자 settings 를 바꾼다).
 os.environ["INGEST_LLM_OCR"] = "false"
 os.environ["INGEST_LLM_MASK"] = "false"
+os.environ["INGEST_REMINDERS"] = "false"  # 챙길 일 뽑기도 기본은 끈다(켠 경로의 시험은 각자 settings 를 바꾼다)
 os.environ["INGEST_RETRY_WAIT_SECONDS"] = (
     "0"  # 자동 재시도(실패 파일)가 시험을 기다리게 하지 않는다
 )

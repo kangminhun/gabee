@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     # Claude 연결 실패(llm_unavailable)로 failed 가 될 파일을 자동으로 다시 처리하는 횟수와 기다리는 시간(n번째 재시도는 n×이 초)
     ingest_retry_max: int = 2
     ingest_retry_wait_seconds: int = 20
+    # 올린 문서의 날짜에서 챙길 일을 뽑는다(Claude 1회 호출). 켜도 사용자마다 챙겨주기 스위치로 끌 수 있다
+    ingest_reminders: bool = False
 
     # 임시 경로 스위치(app/shared/route_switch.py): 쉼표로 구분한 `METHOD /path`(경로에 * 허용). 걸린 요청은 503 route_disabled. 비우면 끄는 경로 없음
     disabled_ai_routes: str = ""

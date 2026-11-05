@@ -211,6 +211,8 @@ def test_llm_tools_shape(client, seeded):
         "list_items",
         "list_name_checks",
         "resolve_name_check",
+        "resolve_reminder",
+        "set_reminders",
     ]
     with SessionLocal() as db:
         found = tools.search_knowledge(db, group["id"], "엄마 약 처방")

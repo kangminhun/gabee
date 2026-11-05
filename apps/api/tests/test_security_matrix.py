@@ -213,6 +213,9 @@ NO_GROUP_OK = {
     ("GET", "/billing/subscriptions/catalog"),
     # 테스터 동의는 정식 계정(Bearer)의 본인 설정이다(그룹 데이터 아님, 레거시 토큰은 401)
     ("PUT", "/family-group/auth/me/tester-consent"),
+    # 챙겨주기 스위치는 로그인한 본인의 설정이다(그룹 데이터 아님, 그룹 id 를 요청에서 받지 않는다)
+    ("GET", "/ai-assistant/reminders/settings"),
+    ("PUT", "/ai-assistant/reminders/settings"),
     # 알림함은 로그인한 본인의 알림만 다룬다. 가족이 없어도 빈 목록이며 그룹 id 를 요청에서 받지 않는다
     ("GET", "/notifications"),
     ("GET", "/notifications/unread-count"),

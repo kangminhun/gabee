@@ -105,3 +105,21 @@ class PhotoOut(BaseModel):
     size: int
     status: str
     created_at: datetime
+
+
+class NudgeOut(BaseModel):
+    id: str  # 챙길 일 id
+    kind: str  # propose(일정으로 잡을까요) | urgent(미리 알림) | followup(하셨나요)
+    text: str
+
+
+class NudgesOut(BaseModel):
+    nudges: list[NudgeOut]
+
+
+class ReminderSettingsIn(BaseModel):
+    enabled: bool
+
+
+class ReminderSettingsOut(BaseModel):
+    enabled: bool
