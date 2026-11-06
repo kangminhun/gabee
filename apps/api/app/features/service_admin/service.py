@@ -16,6 +16,9 @@ from .schemas import (
     AdminAiUsageOut,
     AdminAiUserRow,
     AdminMeOut,
+    AdminNoticeIn,
+    AdminNoticeRow,
+    AdminNoticesOut,
     AdminTicketRow,
     AdminTicketsOut,
     AdminTicketUpdate,
@@ -60,15 +63,65 @@ def me_out(user: User) -> AdminMeOut:
     return AdminMeOut(id=user.id, name=user.name, login_id=user.login_id)
 
 
+MEMBER_DAYS = 30
+
+
+def _aware(at: datetime | None) -> datetime | None:
+    """SQLite 는 시간대 없는 값을 돌려준다(UTC 로 저장했다)."""
+    return at.replace(tzinfo=UTC) if at is not None and at.tzinfo is None else at
+
+
+def member_daily(db: Session, now: datetime) -> dict[str, list[int]]:
+    """회원 카드별 하루 그래프(30일 전 → 오늘, 한국 시간 자정 경계). 표마다 시각만 한 번씩 읽어 날짜별로 센다.
+    total·no_family·verified 는 그날 끝 기준 누적, joined 는 그날 가입, active 는 그날 토큰을 받은 사람 수.
+    가족을 떠나거나 토큰이 지워진 기록은 남지 않아서 지난날 값은 지금 남은 기록으로 센 것이다."""
+    start = day_start(now) - (MEMBER_DAYS - 1) * DAY
+    ends = [start + (i + 1) * DAY for i in range(MEMBER_DAYS)]
+    t = repository.member_timestamps(db, start)
+    created = [_aware(a) for a in t["created"]]
+    verified = [_aware(a) for a in t["verified"] if a is not None]
+    first_family = {uid: _aware(a) for uid, a in t["first_family"]}
+    created_by_user = {uid: _aware(a) for uid, a in t["users"]}
+    active = [(uid, _aware(a)) for uid, a in t["tokens"]]
+
+    def before(times: list[datetime], end: datetime) -> int:
+        return sum(1 for a in times if a < end)
+
+    out: dict[str, list[int]] = {
+        "total": [],
+        "joined": [],
+        "active": [],
+        "no_family": [],
+        "verified": [],
+    }
+    for end in ends:
+        total = before(created, end)
+        with_family = sum(
+            1 for uid, a in first_family.items() if a < end and created_by_user.get(uid, end) < end
+        )
+        out["total"].append(total)
+        out["joined"].append(sum(1 for a in created if end - DAY <= a < end))
+        out["active"].append(len({uid for uid, a in active if end - DAY <= a < end}))
+        out["no_family"].append(total - with_family)
+        out["verified"].append(before(verified, end))
+    return out
+
+
 def members(db: Session, now: datetime | None = None) -> MembersOut:
     now = now or datetime.now(UTC)
     active_7d, no_family, email_verified = repository.member_totals(db, now - WEEK)
+    daily = member_daily(db, now)
     return MembersOut(
         total=repository.count_users(db),
         joined_this_week=repository.count_users(db, since=now - WEEK),
         active_7d=active_7d,
         no_family=no_family,
         email_verified=email_verified,
+        daily_joined=daily["joined"],
+        daily_total=daily["total"],
+        daily_active=daily["active"],
+        daily_no_family=daily["no_family"],
+        daily_verified=daily["verified"],
         rows=[
             MemberRow(
                 id=r["id"],
@@ -182,20 +235,27 @@ def support(db: Session) -> AdminTicketsOut:
 def update_support(
     db: Session, ticket_id: str, body: AdminTicketUpdate, now: datetime | None = None
 ) -> None:
-    """상태와 답변 중 준 것만 바꾼다. 답변을 쓰면 답변 시각도 적는다(마지막 값만 남긴다)."""
+    """상태와 답변 중 준 것만 바꾼다(2026-11-05 결정).
+    - 답변을 저장하면 상태는 자동으로 done(답변 완료)이 되고 답변 시각을 적는다. 답변은 다시 저장해 고칠 수 있다(마지막 값만 남긴다).
+    - 답변 없이는 done 으로 바꿀 수 없다(422 answer_required)."""
     values: dict = {}
     if body.status is not None:
         values["status"] = body.status
     if body.answer is not None:
         values["answer"] = body.answer.strip()
         values["answered_at"] = now or datetime.now(UTC)
+        values["status"] = "done"
     if not values:
         raise ApiError(422, "nothing_to_update", "바꿀 상태나 답변을 보내 주세요")
     ticket = repository.get_support_ticket(db, ticket_id)
-    if ticket is None or not repository.update_support_ticket(db, ticket_id, values):
+    if ticket is None:
+        raise ApiError(404, "not_found", "찾을 수 없어요")
+    if values.get("status") == "done" and not (values.get("answer") or ticket["answer"]):
+        raise ApiError(422, "answer_required", "답변을 저장해야 답변 완료로 바꿀 수 있어요")
+    if not repository.update_support_ticket(db, ticket_id, values):
         raise ApiError(404, "not_found", "찾을 수 없어요")
     answer = values.get("answer")
-    if answer and answer != (ticket["answer"] or ""):  # 새 답변이나 바뀐 답변만 알린다
+    if answer and answer != (ticket["answer"] or ""):  # 새 답변이나 고친 답변만 알린다
         # 문의 제목·내용·답변은 알림에 넣지 않는다(고정 문구). 가족과 무관하게 보낸 사람에게만 간다.
         notify(
             db,
@@ -207,4 +267,41 @@ def update_support(
             target_type="support_ticket",
             target_id=ticket_id,
         )
+    db.commit()
+
+
+def notices(db: Session) -> AdminNoticesOut:
+    return AdminNoticesOut(rows=[AdminNoticeRow(**r) for r in repository.notices(db)])
+
+
+def _notice_values(body: AdminNoticeIn, now: datetime) -> dict:
+    return {
+        "category": body.category,
+        "title": body.title.strip(),
+        "body": body.body.strip(),
+        "updated_at": now,
+    }
+
+
+def create_notice(
+    db: Session, user: User, body: AdminNoticeIn, now: datetime | None = None
+) -> AdminNoticeRow:
+    now = now or datetime.now(UTC)
+    values = {**_notice_values(body, now), "created_by": user.id, "created_at": now}
+    row = repository.add_notice(db, values)
+    db.commit()
+    return AdminNoticeRow(**row)
+
+
+def update_notice(
+    db: Session, notice_id: str, body: AdminNoticeIn, now: datetime | None = None
+) -> None:
+    if not repository.update_notice(db, notice_id, _notice_values(body, now or datetime.now(UTC))):
+        raise ApiError(404, "not_found", "찾을 수 없어요")
+    db.commit()
+
+
+def delete_notice(db: Session, notice_id: str) -> None:
+    if not repository.delete_notice(db, notice_id):
+        raise ApiError(404, "not_found", "찾을 수 없어요")
     db.commit()

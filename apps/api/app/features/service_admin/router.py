@@ -1,5 +1,5 @@
 """서비스 관리자 API. 모든 경로는 `require_operator("service_admin")`(Bearer 정식 회원 + SERVICE_ADMIN_USER_IDS 허용 목록)를 거친다.
-문의·신고의 상태·답변 바꾸기만 쓰기이고 나머지는 읽기 전용이다. 가족 데이터(문서·채팅·가계)의 내용은 다루지 않고 개수만 센다 — docs/requirements/admin.md 참고."""
+문의·신고의 상태·답변 바꾸기와 공지사항 쓰기·고치기·지우기만 쓰기이고 나머지는 읽기 전용이다. 가족 데이터(문서·채팅·가계)의 내용은 다루지 않고 개수만 센다 — docs/requirements/admin.md 참고."""
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -9,21 +9,26 @@ from app.shared.auth import require_operator
 from app.shared.db import get_db
 from app.shared.schema_gate import schema_ready
 
-from . import service
+from . import analytics, service
 from .schemas import (
     AdminAiUsageOut,
     AdminMeOut,
+    AdminNoticeIn,
+    AdminNoticeRow,
+    AdminNoticesOut,
     AdminTicketsOut,
     AdminTicketUpdate,
+    AnalyticsOut,
     FeaturesOut,
     GroupsOut,
     MembersOut,
 )
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+router = APIRouter(prefix="/admin/service", tags=["service-admin"])
 service_admin = require_operator("service_admin")
 # 문의·신고 표가 아직 없는 DB 에서는 그 경로만 503
 SUPPORT = [Depends(service_admin), Depends(schema_ready("support"))]
+NOTICES = [Depends(schema_ready("notices"))]  # 공지 표가 없는 DB 에서는 공지 경로만 503
 
 
 @router.get("/me", response_model=AdminMeOut)
@@ -68,3 +73,42 @@ def admin_update_support(
 ) -> None:
     """상태(new/working/done)나 답변을 바꾼다. 없는 번호면 404."""
     service.update_support(db, ticket_id, body)
+
+
+@router.get(
+    "/notices", response_model=AdminNoticesOut, dependencies=[Depends(service_admin), *NOTICES]
+)
+def admin_notices(db: Session = Depends(get_db)) -> AdminNoticesOut:
+    """공지사항 최근순 목록(앱과 같은 순서)."""
+    return service.notices(db)
+
+
+@router.post("/notices", response_model=AdminNoticeRow, status_code=201, dependencies=NOTICES)
+def admin_create_notice(
+    body: AdminNoticeIn, user: User = Depends(service_admin), db: Session = Depends(get_db)
+) -> AdminNoticeRow:
+    """공지를 쓴다. 저장하면 바로 앱 공지사항에 보인다(알림은 보내지 않는다)."""
+    return service.create_notice(db, user, body)
+
+
+@router.put(
+    "/notices/{notice_id}", status_code=204, dependencies=[Depends(service_admin), *NOTICES]
+)
+def admin_update_notice(notice_id: str, body: AdminNoticeIn, db: Session = Depends(get_db)) -> None:
+    """공지의 종류·제목·내용을 통째로 고친다. 없는 번호면 404."""
+    service.update_notice(db, notice_id, body)
+
+
+@router.delete(
+    "/notices/{notice_id}", status_code=204, dependencies=[Depends(service_admin), *NOTICES]
+)
+def admin_delete_notice(notice_id: str, db: Session = Depends(get_db)) -> None:
+    """공지를 지운다(되돌릴 수 없다). 없는 번호면 404."""
+    service.delete_notice(db, notice_id)
+
+
+@router.get("/analytics", response_model=AnalyticsOut, dependencies=SUPPORT)
+def admin_analytics(db: Session = Depends(get_db)) -> AnalyticsOut:
+    """데이터 분석: 재방문 코호트, 가입 퍼널, 가족 인원별 활동, 기능 사용, AI 품질·비용, 요일·시간 활동, 고객 응대.
+    id·시각·개수만 읽는다(문의 표도 읽으므로 support 표가 없으면 503)."""
+    return analytics.analytics(db)

@@ -24,7 +24,7 @@ export const getAiSettings = () => apiFetch("/family-chat/ai/settings");
  */
 export const setAiEnabled = (enabled) => apiFetch("/family-chat/ai/settings", { method: "PUT", body: { enabled } });
 
-const rangeBody = ({ limit = 100, afterId = 0 } = {}) => ({ limit, after_id: afterId });
+const rangeBody = ({ limit = 100, afterId = 0, roomId } = {}) => ({ limit, after_id: afterId, ...(roomId ? { room_id: roomId } : {}) });
 
 /**
  * 가족 채팅방에서 @가비 로 부른 질문을 메인 AI 비서에게 보낸다(개인 대화와 같은 입구, 같은 한도).
@@ -32,11 +32,12 @@ const rangeBody = ({ limit = 100, afterId = 0 } = {}) => ({ limit, after_id: aft
  * history 는 내가 @가비 로 나눈 앞 대화뿐이다(방의 다른 사람 글은 보내지 않는다).
  * @param {string} question @가비 를 뺀 질문
  * @param {{ role: "user" | "assistant", text: string }[]} [history]
+ * @param {string} [roomId] 1:1 방에서 부른 것이면 그 방 id(답을 그 1:1 방에 저장한다). 없으면 가족 전체방
  * @returns {Promise<{ reply: string, postedMessageId: number | null, confirmCards: object[] }>} postedMessageId 가 null 이면 서버가 방에 저장하지 않은 답(구 서버)
  */
-export async function askAssistantInRoom(question, history = []) {
+export async function askAssistantInRoom(question, history = [], roomId) {
   const turns = history.slice(-10).map(({ role, text }) => ({ role, text }));
-  const res = await apiFetch("/ai-assistant/chat", { method: "POST", body: { message: question, audience: "room", history: turns } });
+  const res = await apiFetch("/ai-assistant/chat", { method: "POST", body: { message: question, audience: "room", history: turns, ...(roomId ? { room_id: roomId } : {}) } });
   return {
     reply: res.reply ?? "",
     postedMessageId: res.posted_message_id ?? null,
@@ -47,7 +48,7 @@ export async function askAssistantInRoom(question, history = []) {
 /**
  * 대화 분석(요약·중요 메시지·일정 후보·할 일 후보·답장 추천·대화 주제 추천을 한 번에). 누를 때만 호출한다.
  * replies·topics 는 구 서버 응답에 없을 수 있다(parseAnalysis 로 방어).
- * @param {{ limit?: number, afterId?: number }} [range] 최근 limit 개(기본 100), afterId 를 주면 그 뒤의 대화
+ * @param {{ limit?: number, afterId?: number, roomId?: string }} [range] 최근 limit 개(기본 100), afterId 를 주면 그 뒤의 대화, roomId 를 주면 그 1:1 방의 대화(없으면 가족 전체방)
  * @returns {Promise<{ summary: string, important_messages: object[], schedule_candidates: object[], todo_candidates: object[], replies?: string[], topics?: string[], meta: object }>}
  */
 export const analyzeChat = (range) => apiFetch("/family-chat/ai/analysis", { method: "POST", body: rangeBody(range) });
@@ -206,9 +207,10 @@ export const removeReaction = ({ roomId, messageId }) => apiFetch(`/family-chat/
  * 웹은 asset.file(없으면 asset.uri 의 blob)을 그대로, 네이티브는 {uri, name, type} 으로 보낸다. Content-Type 은 fetch 가 boundary 와 함께 붙인다.
  * @param {{ uri: string, file?: Blob, fileName?: string | null, mimeType?: string }} asset expo-image-picker 가 돌려준 asset
  * @param {string | null} [roomId] 대화방 id, 없으면 가족 전체방(form 에 넣지 않는다)
- * @returns {Promise<{ id: number, user_id: string, user_name: string, text: string, created_at: string, attachment: { id: string, kind: "image", url: string, thumb_url: string, width: number, height: number } | null }>}
+ * @param {string | null} [batchId] 한 번에 여러 장 올릴 때 장마다 같은 묶음 번호(없으면 form 에 넣지 않는다)
+ * @returns {Promise<{ id: number, user_id: string, user_name: string, text: string, created_at: string, attachment: { id: string, kind: "image", url: string, thumb_url: string, width: number, height: number, batch_id: string | null } | null }>}
  */
-export async function sendPhoto(asset, roomId) {
+export async function sendPhoto(asset, roomId, batchId) {
   const name = chatPhotoFileName(asset);
   const type = chatPhotoMimeType(asset);
   const form = new FormData();
@@ -221,6 +223,7 @@ export async function sendPhoto(asset, roomId) {
     form.append("file", { uri: asset.uri, name, type });
   }
   if (roomId) form.append("room_id", roomId);
+  if (batchId) form.append("batch_id", batchId);
   return apiFetch("/family-chat/photos", { method: "POST", body: form });
 }
 

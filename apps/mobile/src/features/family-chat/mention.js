@@ -10,6 +10,7 @@ export const LOCAL_ASSISTANT_ID = "assistant-local"; // 내 화면에만 보이�
 
 const MAX_TURNS = 6; // 서버에 보내는 앞 대화는 내가 @가비 로 나눈 최근 몇 턴만
 const THREAD_MS = 15 * 60 * 1000; // 이 시간이 지난 대화는 이어 가지 않는다
+const PAIR_GAP_MS = 2 * 60 * 1000; // 질문과 가비의 답이 이 시간 안에 이어져야 한 쌍으로 본다(답은 보통 몇 초 안에 올라온다)
 /**
  * 입력창에 `@` 를 치면 보여 주는 @가비 기능 예시. 서버가 실제로 처리하는 영역만 둔다(날씨·일반 질문은 처리하지 않는다).
  * 서버 근거: ai_assistant/agents.py(탭 에이전트), ai_assistant/knowledge/rag_chat.py, family_chat/agent.py. 바꿀 때는 서버와 대조한다.
@@ -23,7 +24,6 @@ export const MENTION_EXAMPLES = [
   { key: "document", category: "문서", text: "@가비 올려 둔 영수증 찾아줘" },
 ];
 export const EMPTY_QUESTION_HINT = `@가비 뒤에 물어볼 내용을 적어 주세요. 예: ${MENTION_EXAMPLES[0].text}`;
-export const DIRECT_NOT_ALLOWED = "1:1 대화에서는 @가비를 쓸 수 없어요. 가족 전체 채팅방에서 불러 주세요.";
 
 const LEADING = /^\s*@가비(?![0-9A-Za-z가-힣_])[\s,.:;!?]*/;
 
@@ -43,13 +43,11 @@ export function parseMention(text) {
 const HINT_TYPING = /^@(?:[ㄱ\uAC00-\uAE4B]|가ㅂ|가비)?$/; // `@`, `@ㄱ`, ㄱ으로 시작하는 한 글자(가~깋), `@가ㅂ`, `@가비`
 
 /**
- * 예시 목록을 보일지: 글(앞뒤 공백 제외)이 `@`, 한글 조합 중간(`@ㄱ`·`@갑`·`@가ㅂ`), `@가비` 이거나 `@가비` 뒤에 질문이 비어 있을 때만. 1:1 방에서는 가비를 부를 수 없으니 항상 false.
+ * 예시 목록을 보일지: 글(앞뒤 공백 제외)이 `@`, 한글 조합 중간(`@ㄱ`·`@갑`·`@가ㅂ`), `@가비` 이거나 `@가비` 뒤에 질문이 비어 있을 때만.
  * @param {string} text 입력창 글
- * @param {boolean} [direct] 1:1 방이면 true
  * @returns {boolean}
  */
-export function mentionHintsVisible(text, direct = false) {
-  if (direct) return false;
+export function mentionHintsVisible(text) {
   const t = String(text ?? "").trim();
   if (HINT_TYPING.test(t)) return true; // 한글 조합 중간 상태(@ㄱ, @갑, @가ㅂ)도 목록이 깜빡이지 않게 보인다
   const p = parseMention(t);
@@ -65,6 +63,35 @@ export function mentionHintsVisible(text, direct = false) {
 export function mentionHistory(thread, now = Date.now()) {
   const fresh = thread.filter((t) => now - t.at <= THREAD_MS).slice(-MAX_TURNS);
   return fresh.map((t) => ({ role: t.role, text: t.text }));
+}
+
+/**
+ * 방에 저장된 메시지로 이전 @가비 대화를 되살린다(방을 나갔다 들어와도 이어 가도록). 내가 쓴 `@가비 질문` 바로 다음 메시지가
+ * 가비의 답이고 2분 안에 올라왔을 때만 한 쌍으로 본다. 사이에 다른 사람 글이 끼거나, 바로 앞에도 누군가의 @가비 질문이 있어 답이 뒤바뀔 수
+ * 있으면 건너뛴다(남의 답을 내 이전 대화로 되살리지 않는다). 지운 글·전송 중인 글은 뺀다.
+ * 시각은 가비 답의 시각이라 15분이 지난 쌍은 mentionHistory 가 버린다.
+ * @param {{ id?: number, user_id: string, text?: string, created_at: string, is_assistant?: boolean, deleted?: boolean, clientId?: string }[]} messages 오래된 순
+ * @param {string | null | undefined} myId 내 사용자 id
+ * @returns {{ role: "user" | "assistant", text: string, at: number }[]}
+ */
+export function restoreThread(messages, myId) {
+  const list = (messages ?? []).filter((m) => !m.clientId);
+  const thread = [];
+  for (let i = 0; i < list.length - 1; i++) {
+    const ask = list[i];
+    const answer = list[i + 1];
+    if (!myId || ask.user_id !== myId || ask.is_assistant || ask.deleted) continue;
+    if (!answer.is_assistant || answer.deleted || !answer.text) continue;
+    const called = parseMention(ask.text);
+    if (!called.mentioned || !called.question) continue;
+    const before = list[i - 1];
+    if (before && !before.is_assistant && !before.deleted && parseMention(before.text).mentioned) continue; // 동시에 부른 질문이 있어 짝이 뒤바뀔 수 있다
+    const at = parseTime(answer.created_at);
+    const gap = at - parseTime(ask.created_at);
+    if (!(gap >= 0 && gap <= PAIR_GAP_MS)) continue;
+    thread.push({ role: "user", text: called.question, at }, { role: "assistant", text: answer.text, at });
+  }
+  return thread.slice(-MAX_TURNS * 2);
 }
 
 /** 대화에 한 턴을 더한다(오래된 것은 버린다). */

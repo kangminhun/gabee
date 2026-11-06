@@ -9,8 +9,8 @@ import Button from "@/shared/components/Button";
 import IconButton from "@/shared/components/IconButton";
 import { colors, font, radius, spacing } from "@/theme";
 
-import { buildItems, canSend, lastId, photoSendErrorMessage, trimDraft, unreadCount, unreadDividerId } from "../chatUtils";
-import { DIRECT_NOT_ALLOWED, MENTION, mergeNotes, parseMention } from "../mention";
+import { buildItems, canSend, itemHasMessage, lastId, photoSendErrorMessage, trimDraft, unreadCount, unreadDividerId } from "../chatUtils";
+import { mergeNotes, parseMention, restoreThread } from "../mention";
 import AiPanel from "../components/AiPanel";
 import AssistantNote from "../components/AssistantNote";
 import ChatSearchBar from "../components/ChatSearchBar";
@@ -33,7 +33,8 @@ import useChatSearch, { useFamilyRoomId } from "../useChatSearch";
 import { memberName } from "../listUtils";
 import { fileSendErrorMessage } from "../fileUtils";
 import { pickChatDocument } from "../pickChatDocument";
-import { pickChatPhoto } from "../pickPhoto";
+import { makeBatchId } from "../album";
+import { pickChatPhotos } from "../pickPhoto";
 import useReadBaseline from "../useReadBaseline";
 import useReadMarker from "../useReadMarker";
 
@@ -49,6 +50,17 @@ const END_SETTLE_MS = 150; // 맨 아래로 간 뒤 마지막 항목 높이가 �
 
 /** 가족 전체방의 사진을 AI 비서의 가족 기록으로 올린다(사진 보기의 "가비 기록에 저장"). */
 const savePhotoToRecord = (attachment) => saveToRecord(attachment, Platform.OS);
+
+/**
+ * 앨범에 속한 사진들의 일정·할 일 연결 표시를 모은다(같은 표시는 한 번만).
+ * @param {{ id: number }[]} album
+ * @param {(id: number) => { kind: string, label: string }[]} badgesOf
+ * @returns {{ kind: string, label: string }[]}
+ */
+function albumBadges(album, badgesOf) {
+  const seen = new Set();
+  return album.flatMap((m) => badgesOf(m.id) ?? []).filter((b) => (seen.has(`${b.kind}:${b.label}`) ? false : seen.add(`${b.kind}:${b.label}`)));
+}
 
 /** 가운데 안내(로딩·오류·그룹 없음). */
 function Center({ children }) {
@@ -89,7 +101,7 @@ export default function ChatRoomScreen() {
   const [listReady, setListReady] = useState(false); // 방에 처음 들어갈 때 맨 아래로 자리 잡기 전까지 목록을 숨겨, 위에서부터 훑으며 내려가는 모습이 보이지 않게 한다
   const [draft, setDraft] = useState("");
   const [aiOpen, setAiOpen] = useState(false);
-  const mention = useMention(); // @가비 로 부른 뒤 나에게만 보이는 답·안내
+  const mention = useMention(roomId ?? undefined); // @가비 로 부른 뒤 나에게만 보이는 답·안내
   const listRef = useRef(null);
   const nearBottom = useRef(initialFocus == null);
   const lastScrollY = useRef(0); // 직전 스크롤 위치(위로 올렸는지 알아보려고)
@@ -176,7 +188,7 @@ export default function ChatRoomScreen() {
     setReplyTo(null);
     nearBottom.current = true;
     sentEarly.current = true;
-    const called = direct ? { mentioned: false, question: "" } : parseMention(text); // 1:1 방에서는 가비를 부를 수 없다(1:1 대화는 AI 로 보내지 않는다)
+    const called = parseMention(text); // 1:1 방에서도 부를 수 있다(답은 그 1:1 방에 저장된다)
     chat.send(text, reply).then((started) => {
       if (!started) {
         setDraft((prev) => prev || text); // 보내지 못했으면(최신 대화로 돌아가지 못함 등) 쓴 글과 답장 대상을 되돌려 놓는다
@@ -184,7 +196,6 @@ export default function ChatRoomScreen() {
         return;
       }
       if (called.mentioned) mention.ask(called.question);
-      else if (direct && text.startsWith(MENTION)) mention.info(DIRECT_NOT_ALLOWED);
     });
   };
 
@@ -195,18 +206,29 @@ export default function ChatRoomScreen() {
     if (!(await chat.send(text, null))) throw new Error("방에 보내지 못했어요. 잠시 후 다시 시도해 주세요.");
   };
 
-  /** 갤러리에서 사진 한 장을 골라 보낸다. 고르는 동안·보내는 동안은 다시 누를 수 없다. */
+  /** 갤러리에서 사진을 한 장 또는 여러 장(최대 10장) 골라 보낸다. 2장 이상이면 같은 묶음 번호를 붙여 앨범으로 보이게 하고, 한 장이 실패하면 거기서 멈춘다. 고르는 동안·보내는 동안은 다시 누를 수 없다. */
   const onPickPhoto = async () => {
     if (picking.current || chat.photoBusy) return;
     picking.current = true;
     setPicking(true);
     chat.setPhotoError("");
     try {
-      const asset = await pickChatPhoto();
-      if (!asset) return;
+      const { assets, skipped } = await pickChatPhotos();
+      if (!assets.length) {
+        if (skipped) chat.setPhotoError(photoSendErrorMessage({ code: "photo_too_large" }));
+        return;
+      }
       nearBottom.current = true;
       sentEarly.current = true;
-      if (await chat.sendImage(asset)) scrollToEnd(true);
+      const batchId = assets.length > 1 ? makeBatchId() : undefined;
+      let count = 0;
+      for (const asset of assets) {
+        if (!(await chat.sendImage(asset, batchId))) break;
+        count += 1;
+      }
+      if (count) scrollToEnd(true);
+      if (count < assets.length && count > 0) chat.setPhotoError(`${assets.length}장 중 ${count}장만 보냈어요. 나머지는 다시 골라 보내 주세요`);
+      else if (skipped) chat.setPhotoError(`용량이 커서 ${skipped}장은 빼고 보냈어요`);
     } catch (e) {
       chat.setPhotoError(photoSendErrorMessage(e));
     } finally {
@@ -239,6 +261,13 @@ export default function ChatRoomScreen() {
     setDraft((prev) => (prev.trim() ? `${prev} ${text}` : text));
     setAiOpen(false);
   };
+
+  // 방을 나갔다 들어와도 가비와 나눈 이야기를 이어 가도록, 처음 불러온 메시지에서 내 @가비 질문과 가비의 답을 되살린다(15분 이내만 쓰인다)
+  const seedThread = mention.seed;
+  useEffect(() => {
+    if (info.status !== "ready" || !info.me?.id || chat.status !== "ready" || chat.focusing) return; // 최근 구간이 준비됐을 때만(검색 이동으로 과거를 보는 중이면 기다린다)
+    seedThread(restoreThread(chat.messages, info.me.id)); // 이미 이 화면에서 나눈 대화가 있으면 seed 가 건드리지 않는다
+  }, [info.status, info.me?.id, chat.status, chat.focusing, chat.messages, seedThread]);
 
   useEffect(
     () => () => {
@@ -321,7 +350,7 @@ export default function ChatRoomScreen() {
     setHasNew(false);
     setHighlightId(target.id);
     const scroll = setTimeout(() => {
-      const index = itemsRef.current.findIndex((it) => it.type === "message" && String(it.message.id) === String(target.id));
+      const index = itemsRef.current.findIndex((it) => itemHasMessage(it, target.id));
       if (index >= 0) listRef.current?.scrollToIndex({ index, viewPosition: 0.35, animated: false });
     }, 0);
     const settle = setTimeout(() => {
@@ -376,7 +405,7 @@ export default function ChatRoomScreen() {
   };
 
   const closeMenu = () => setMenu(null);
-  const openMenu = (message, anchor) => setMenu({ message, anchor });
+  const openMenu = (message, anchor, reactTo) => setMenu({ message, anchor, reactTo }); // reactTo: 앨범 사진의 메뉴일 때 반응을 거는 대표 사진(마지막 사진)
   /** 내 반응을 켜거나(다른 이모지면 바꾸고) 같은 이모지를 다시 누르면 끈다. 실패하면 이유를 안내 줄에 보인다. */
   const runReaction = async (message, emoji) => {
     const action = reactionAction(message, emoji);
@@ -385,7 +414,7 @@ export default function ChatRoomScreen() {
   };
   const heart = (message) => runReaction(message, HEART);
   const reactFromMenu = (emoji) => {
-    const opened = menu?.message;
+    const opened = menu?.reactTo ?? menu?.message;
     closeMenu();
     if (!opened) return;
     const latest = chat.messages.find((m) => !m.clientId && Number(m.id) === Number(opened.id)) ?? opened; // 메뉴를 연 뒤 내 반응이 바뀌었을 수 있어 최신 상태로 켜고 끈다
@@ -417,7 +446,7 @@ export default function ChatRoomScreen() {
       chat.focusOn(messageId);
       return;
     }
-    const index = itemsRef.current.findIndex((it) => it.type === "message" && String(it.message.id) === String(messageId));
+    const index = itemsRef.current.findIndex((it) => itemHasMessage(it, messageId));
     if (index < 0) {
       clearTimeout(pinHighlightTimer.current);
       clearTimeout(pinSettleTimer.current);
@@ -487,7 +516,7 @@ export default function ChatRoomScreen() {
           ) : null}
         </View>
         <IconButton name="search-outline" label="대화 검색" onPress={() => setSearchOpen(true)} disabled={info.status !== "ready"} />
-        {direct ? null : <IconButton name="sparkles-outline" label="AI 도우미 열기" onPress={() => setAiOpen(true)} disabled={info.status !== "ready"} />}
+        <IconButton name="sparkles-outline" label="AI 도우미 열기" onPress={() => setAiOpen(true)} disabled={info.status !== "ready"} />
         <IconButton name="ellipsis-vertical" label="채팅방 메뉴" onPress={() => setDrawerOpen(true)} />
       </View>
     </>
@@ -572,16 +601,17 @@ export default function ChatRoomScreen() {
                 showTime={item.showTime}
                 unread={unreadCount(item.message, info.me, chat.readStates)}
                 photoUrl={photoById[item.message.user_id]}
-                highlighted={highlightId != null && String(item.message.id) === String(highlightId)}
+                album={item.album}
+                highlighted={highlightId != null && itemHasMessage(item, highlightId)}
                 searchTerms={searchOpen ? search.terms : undefined}
-                searchCurrent={currentMatchId != null && String(item.message.id) === String(currentMatchId)}
+                searchCurrent={currentMatchId != null && itemHasMessage(item, currentMatchId)}
                 onRetry={chat.resend}
                 onDiscard={chat.discard}
-                onActions={canOpenMenu(item.message) ? openMenu : undefined}
+                onActions={canOpenMenu(item.message) ? (m, anchor) => openMenu(m, anchor, item.album ? item.message : undefined) : undefined}
                 onHeart={canOpenMenu(item.message) ? heart : undefined}
                 onReactionPress={canOpenMenu(item.message) ? runReaction : undefined}
                 onReplyPress={pickPin}
-                linkBadges={links.badgesOf(item.message.id)}
+                linkBadges={item.album ? albumBadges(item.album, links.badgesOf) : links.badgesOf(item.message.id)}
                 onSaveToRecord={canSaveToRecord({ direct, attachment: item.message.attachment }) ? savePhotoToRecord : undefined}
               />
             )
@@ -662,7 +692,7 @@ export default function ChatRoomScreen() {
       </KeyboardAvoidingView>
       <RoomDrawer visible={drawerOpen} onClose={() => setDrawerOpen(false)} room={info.room} roomId={roomId} peerId={peerId} myId={info.me?.id} muted={roomMute.muted} onToggleMute={roomMute.toggle} />
       <MessageMenu target={menu} myId={info.me?.id} pinned={pins.isPinned(menu?.message?.id)} onClose={closeMenu} onReact={reactFromMenu} onReply={replyFromMenu} onPin={pinMessageFromMenu} onUnpin={unpinMessageFromMenu} onCopy={copyMessage} onDelete={deleteFromMenu} />
-      {direct ? null : <AiPanel visible={aiOpen} onClose={() => setAiOpen(false)} onPickReply={pickReply} onLinked={links.registerCandidate} />}
+      <AiPanel visible={aiOpen} onClose={() => setAiOpen(false)} onPickReply={pickReply} onLinked={links.registerCandidate} roomId={roomId ?? undefined} peerId={peerId ?? undefined} />
     </SafeAreaView>
   );
 }

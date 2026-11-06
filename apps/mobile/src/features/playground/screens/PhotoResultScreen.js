@@ -4,8 +4,15 @@ import { StyleSheet, Text, View } from "react-native";
 import Button from "@/shared/components/Button";
 import { colors, font, fonts, radius } from "@/theme";
 
+import AnswerRow, { bySolved } from "../components/AnswerRow";
 import PlayScreen from "../components/PlayScreen";
+import ScoreBox from "../components/ScoreBox";
 import { SCORE } from "../games";
+
+// 시안: 내가 "조금 줄여 보기"를 쓴 횟수(힌트와 같이 번마다 -5점)
+const SHRINKS = 1;
+// 가족이 낸 답(푼 시각은 정렬에만 쓴다)
+const ROWS = [["아빠", "돌잔치", "13:50"], ["엄마", "제주도 여행", "09:12"]];
 
 /** 찰칵! 탐정단 정답 공개: 정답, 원본 사진과 문제로 낸 부분, 딸의 한마디, 누가 맞혔나. */
 export default function PhotoResultScreen() {
@@ -24,7 +31,6 @@ export default function PhotoResultScreen() {
       <View style={styles.hero}>
         <Text style={styles.heroSub}>이 사진, 어디서 찍었을까?</Text>
         <Text style={styles.heroBig}>제주도 여행</Text>
-        <Text style={styles.heroSub}>내 답 제주도 여행 · 정답 +{SCORE.correct} 받았어요</Text>
       </View>
       <View style={styles.stage}>
         <View style={styles.box} />
@@ -34,11 +40,12 @@ export default function PhotoResultScreen() {
       <View style={styles.memo}>
         <Text style={styles.memoText}>{`딸의 한마디\n"그날 비가 와서 협재 해변에서 우동을 먹었어요"`}</Text>
       </View>
-      <Text style={styles.label}>누가 맞혔나요</Text>
-      <View style={styles.chips}>
-        <Text style={styles.chip}>엄마 정답</Text>
-        <Text style={styles.chip}>나 정답</Text>
-        <Text style={[styles.chip, styles.chipNo]}>아빠 오답 (돌잔치)</Text>
+      <ScoreBox total={SCORE.join + SCORE.correct - SCORE.hintCost * SHRINKS} detail={`참여 +${SCORE.join} 정답 +${SCORE.correct}${SHRINKS ? ` 힌트 -${SCORE.hintCost * SHRINKS}` : ""}`} />
+      <Text style={styles.label}>가족이 낸 답</Text>
+      <View style={styles.rows}>
+        {bySolved(ROWS, 2).map(([name, a]) => (
+          <AnswerRow key={name} name={name} answer={a} ok={a === "제주도 여행"} />
+        ))}
       </View>
     </PlayScreen>
   );
@@ -55,7 +62,5 @@ const styles = StyleSheet.create({
   memo: { padding: 12, borderRadius: radius.md, backgroundColor: colors.surface },
   memoText: { ...font.caption, color: colors.textSub },
   label: { ...font.bodyStrong, color: colors.text },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  chip: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 16, overflow: "hidden", backgroundColor: colors.successSoft, color: "#2F4A3B", fontSize: 13, fontFamily: fonts.regular },
-  chipNo: { backgroundColor: colors.surface, color: colors.text },
+  rows: { gap: 6 },
 });
