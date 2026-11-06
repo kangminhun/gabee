@@ -2530,7 +2530,7 @@
           "family-chat"
         ],
         "summary": "Send Photo",
-        "description": "사진 메시지를 보낸다(multipart `file`, 선택 `room_id`). JPEG/PNG/WebP 8MB 이하, 서버가 EXIF 를 지우고 다시 만든다. AI 를 부르지 않는다.",
+        "description": "사진 메시지를 보낸다(multipart `file`, 선택 `room_id`, 선택 `batch_id`: 여러 장을 한 번에 올릴 때 장마다 같은 번호). JPEG/PNG/WebP 8MB 이하, 서버가 EXIF 를 지우고 다시 만든다. AI 를 부르지 않는다.",
         "operationId": "send_photo_family_chat_photos_post",
         "parameters": [
           {
@@ -12210,6 +12210,211 @@
         }
       }
     },
+    "/ai-assistant/reminders/nudges": {
+      "post": {
+        "tags": [
+          "ai-assistant"
+        ],
+        "summary": "Reminder Nudges",
+        "description": "앱을 열 때 가비가 먼저 할 말. 한 번 돌려준 말은 다시 돌려주지 않는다(스위치가 꺼져 있으면 빈 목록).",
+        "operationId": "reminder_nudges_ai_assistant_reminders_nudges_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NudgesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ai-assistant/reminders/settings": {
+      "get": {
+        "tags": [
+          "ai-assistant"
+        ],
+        "summary": "Reminder Settings",
+        "operationId": "reminder_settings_ai_assistant_reminders_settings_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderSettingsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "ai-assistant"
+        ],
+        "summary": "Set Reminder Settings",
+        "description": "먼저 챙겨주기를 켜거나 끈다(내 스위치).",
+        "operationId": "set_reminder_settings_ai_assistant_reminders_settings_put",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderSettingsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderSettingsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ai-assistant/files": {
       "post": {
         "tags": [
@@ -13437,6 +13642,72 @@
         }
       }
     },
+    "/notices": {
+      "get": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "List Notices",
+        "description": "서비스 공지 최근순 최대 100건. 쓰기는 서비스 관리자 API(/admin/service/notices)만 한다.",
+        "operationId": "list_notices_notices_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/ops/summary": {
       "get": {
         "tags": [
@@ -13769,14 +14040,14 @@
         }
       }
     },
-    "/admin/me": {
+    "/admin/service/me": {
       "get": {
         "tags": [
-          "admin"
+          "service-admin"
         ],
         "summary": "Admin Me",
         "description": "관리자 화면이 처음 열릴 때 부른다. 허용 목록에 없으면 403 operator_required.",
-        "operationId": "admin_me_admin_me_get",
+        "operationId": "admin_me_admin_service_me_get",
         "parameters": [
           {
             "name": "authorization",
@@ -13819,14 +14090,14 @@
         }
       }
     },
-    "/admin/members": {
+    "/admin/service/members": {
       "get": {
         "tags": [
-          "admin"
+          "service-admin"
         ],
         "summary": "Admin Members",
         "description": "회원 수와 최근 가입자 목록. 이메일은 돌려주지 않는다.",
-        "operationId": "admin_members_admin_members_get",
+        "operationId": "admin_members_admin_service_members_get",
         "parameters": [
           {
             "name": "authorization",
@@ -13869,14 +14140,14 @@
         }
       }
     },
-    "/admin/groups": {
+    "/admin/service/groups": {
       "get": {
         "tags": [
-          "admin"
+          "service-admin"
         ],
         "summary": "Admin Groups",
         "description": "가족 그룹 수와 구성원 수.",
-        "operationId": "admin_groups_admin_groups_get",
+        "operationId": "admin_groups_admin_service_groups_get",
         "parameters": [
           {
             "name": "authorization",
@@ -13919,14 +14190,14 @@
         }
       }
     },
-    "/admin/features": {
+    "/admin/service/features": {
       "get": {
         "tags": [
-          "admin"
+          "service-admin"
         ],
         "summary": "Admin Features",
         "description": "기능별 최근 7일 사용 수와 그 전 7일 사용 수.",
-        "operationId": "admin_features_admin_features_get",
+        "operationId": "admin_features_admin_service_features_get",
         "parameters": [
           {
             "name": "authorization",
@@ -13969,14 +14240,14 @@
         }
       }
     },
-    "/admin/ai-usage": {
+    "/admin/service/ai-usage": {
       "get": {
         "tags": [
-          "admin"
+          "service-admin"
         ],
         "summary": "Admin Ai Usage",
         "description": "AI 기능 사용 요청 수(오늘·7일·30일, 하루별 14일, 기능별 30일). 대화 내용은 다루지 않는다.",
-        "operationId": "admin_ai_usage_admin_ai_usage_get",
+        "operationId": "admin_ai_usage_admin_service_ai_usage_get",
         "parameters": [
           {
             "name": "authorization",
@@ -14019,14 +14290,14 @@
         }
       }
     },
-    "/admin/support": {
+    "/admin/service/support": {
       "get": {
         "tags": [
-          "admin"
+          "service-admin"
         ],
         "summary": "Admin Support",
         "description": "문의·신고 목록과 상태별 건수. 사용자가 직접 쓴 글만 있다.",
-        "operationId": "admin_support_admin_support_get",
+        "operationId": "admin_support_admin_service_support_get",
         "parameters": [
           {
             "name": "authorization",
@@ -14069,14 +14340,14 @@
         }
       }
     },
-    "/admin/support/{ticket_id}": {
+    "/admin/service/support/{ticket_id}": {
       "patch": {
         "tags": [
-          "admin"
+          "service-admin"
         ],
         "summary": "Admin Update Support",
         "description": "상태(new/working/done)나 답변을 바꾼다. 없는 번호면 404.",
-        "operationId": "admin_update_support_admin_support__ticket_id__patch",
+        "operationId": "admin_update_support_admin_service_support__ticket_id__patch",
         "parameters": [
           {
             "name": "ticket_id",
@@ -14117,6 +14388,276 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/service/notices": {
+      "get": {
+        "tags": [
+          "service-admin"
+        ],
+        "summary": "Admin Notices",
+        "description": "공지사항 최근순 목록(앱과 같은 순서).",
+        "operationId": "admin_notices_admin_service_notices_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminNoticesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "service-admin"
+        ],
+        "summary": "Admin Create Notice",
+        "description": "공지를 쓴다. 저장하면 바로 앱 공지사항에 보인다(알림은 보내지 않는다).",
+        "operationId": "admin_create_notice_admin_service_notices_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminNoticeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminNoticeRow"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/service/notices/{notice_id}": {
+      "put": {
+        "tags": [
+          "service-admin"
+        ],
+        "summary": "Admin Update Notice",
+        "description": "공지의 종류·제목·내용을 통째로 고친다. 없는 번호면 404.",
+        "operationId": "admin_update_notice_admin_service_notices__notice_id__put",
+        "parameters": [
+          {
+            "name": "notice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Notice Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminNoticeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "service-admin"
+        ],
+        "summary": "Admin Delete Notice",
+        "description": "공지를 지운다(되돌릴 수 없다). 없는 번호면 404.",
+        "operationId": "admin_delete_notice_admin_service_notices__notice_id__delete",
+        "parameters": [
+          {
+            "name": "notice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Notice Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/service/analytics": {
+      "get": {
+        "tags": [
+          "service-admin"
+        ],
+        "summary": "Admin Analytics",
+        "description": "데이터 분석: 재방문 코호트, 가입 퍼널, 가족 인원별 활동, 기능 사용, AI 품질·비용, 요일·시간 활동, 고객 응대.\nid·시각·개수만 읽는다(문의 표도 읽으므로 support 표가 없으면 503).",
+        "operationId": "admin_analytics_admin_service_analytics_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsOut"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -15280,6 +15821,100 @@
         ],
         "title": "AdminMeOut"
       },
+      "AdminNoticeIn": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "update",
+              "info",
+              "maintenance"
+            ],
+            "title": "Category"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 5000,
+            "minLength": 1,
+            "title": "Body"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "title",
+          "body"
+        ],
+        "title": "AdminNoticeIn",
+        "description": "공지 쓰기·고치기. 종류는 update(업데이트)/info(안내)/maintenance(점검)."
+      },
+      "AdminNoticeRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "update",
+              "info",
+              "maintenance"
+            ],
+            "title": "Category"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "category",
+          "title",
+          "body",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AdminNoticeRow"
+      },
+      "AdminNoticesOut": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdminNoticeRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "title": "AdminNoticesOut"
+      },
       "AdminTicketRow": {
         "properties": {
           "id": {
@@ -16349,6 +16984,441 @@
         ],
         "title": "AnalysisOut"
       },
+      "AnalyticsAi": {
+        "properties": {
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "active_users": {
+            "type": "integer",
+            "title": "Active Users"
+          },
+          "per_active_user": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Active User"
+          },
+          "error_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Rate"
+          },
+          "cache_hit_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Rate"
+          },
+          "limit_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Rate"
+          },
+          "top_families": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsAiFamily"
+            },
+            "type": "array",
+            "title": "Top Families"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requests",
+          "active_users",
+          "per_active_user",
+          "error_rate",
+          "cache_hit_rate",
+          "limit_rate",
+          "top_families"
+        ],
+        "title": "AnalyticsAi"
+      },
+      "AnalyticsAiFamily": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "requests",
+          "tokens"
+        ],
+        "title": "AnalyticsAiFamily"
+      },
+      "AnalyticsCohort": {
+        "properties": {
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "w1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W1"
+          },
+          "w2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W2"
+          },
+          "w4": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W4"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week_start",
+          "size",
+          "w1",
+          "w2",
+          "w4"
+        ],
+        "title": "AnalyticsCohort"
+      },
+      "AnalyticsFamilies": {
+        "properties": {
+          "by_size": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsFamilySize"
+            },
+            "type": "array",
+            "title": "By Size"
+          },
+          "solo_families": {
+            "type": "integer",
+            "title": "Solo Families"
+          },
+          "days_to_second_member": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days To Second Member"
+          }
+        },
+        "type": "object",
+        "required": [
+          "by_size",
+          "solo_families",
+          "days_to_second_member"
+        ],
+        "title": "AnalyticsFamilies"
+      },
+      "AnalyticsFamilySize": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "families": {
+            "type": "integer",
+            "title": "Families"
+          },
+          "active_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Share"
+          },
+          "avg_actions": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Actions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "families",
+          "active_share",
+          "avg_actions"
+        ],
+        "title": "AnalyticsFamilySize"
+      },
+      "AnalyticsFeature": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "families": {
+            "type": "integer",
+            "title": "Families"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "families",
+          "share"
+        ],
+        "title": "AnalyticsFeature"
+      },
+      "AnalyticsFunnelStep": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "users": {
+            "type": "integer",
+            "title": "Users"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "median_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Hours"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "users",
+          "share",
+          "median_hours"
+        ],
+        "title": "AnalyticsFunnelStep"
+      },
+      "AnalyticsOut": {
+        "properties": {
+          "users": {
+            "type": "integer",
+            "title": "Users"
+          },
+          "retention": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsCohort"
+            },
+            "type": "array",
+            "title": "Retention"
+          },
+          "funnel": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsFunnelStep"
+            },
+            "type": "array",
+            "title": "Funnel"
+          },
+          "families": {
+            "$ref": "#/components/schemas/AnalyticsFamilies"
+          },
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsFeature"
+            },
+            "type": "array",
+            "title": "Features"
+          },
+          "total_families": {
+            "type": "integer",
+            "title": "Total Families"
+          },
+          "ai": {
+            "$ref": "#/components/schemas/AnalyticsAi"
+          },
+          "heatmap": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Heatmap"
+          },
+          "support": {
+            "$ref": "#/components/schemas/AnalyticsSupport"
+          }
+        },
+        "type": "object",
+        "required": [
+          "users",
+          "retention",
+          "funnel",
+          "families",
+          "features",
+          "total_families",
+          "ai",
+          "heatmap",
+          "support"
+        ],
+        "title": "AnalyticsOut"
+      },
+      "AnalyticsSupport": {
+        "properties": {
+          "inquiries": {
+            "type": "integer",
+            "title": "Inquiries"
+          },
+          "reports": {
+            "type": "integer",
+            "title": "Reports"
+          },
+          "answered": {
+            "type": "integer",
+            "title": "Answered"
+          },
+          "avg_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Hours"
+          },
+          "max_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Hours"
+          },
+          "weekly": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Weekly"
+          },
+          "week_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Week Start"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inquiries",
+          "reports",
+          "answered",
+          "avg_hours",
+          "max_hours",
+          "weekly",
+          "week_start"
+        ],
+        "title": "AnalyticsSupport"
+      },
       "ApiRouteOut": {
         "properties": {
           "method": {
@@ -16557,6 +17627,17 @@
               }
             ],
             "title": "Height"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
           },
           "filename": {
             "anyOf": [
@@ -16775,6 +17856,18 @@
               }
             ],
             "title": "Room Id"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{8,32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
           }
         },
         "type": "object",
@@ -20408,6 +21501,17 @@
             ],
             "title": "Height"
           },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
           "size_bytes": {
             "anyOf": [
               {
@@ -20621,6 +21725,41 @@
             "type": "integer",
             "title": "Email Verified"
           },
+          "daily_joined": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Daily Joined"
+          },
+          "daily_total": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Daily Total"
+          },
+          "daily_active": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Daily Active"
+          },
+          "daily_no_family": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Daily No Family"
+          },
+          "daily_verified": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Daily Verified"
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/MemberRow"
@@ -20636,6 +21775,11 @@
           "active_7d",
           "no_family",
           "email_verified",
+          "daily_joined",
+          "daily_total",
+          "daily_active",
+          "daily_no_family",
+          "daily_verified",
           "rows"
         ],
         "title": "MembersOut"
@@ -20994,6 +22138,68 @@
         ],
         "title": "NicknameOut"
       },
+      "NoticeList": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeOut"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "title": "NoticeList"
+      },
+      "NoticeOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "update",
+              "info",
+              "maintenance"
+            ],
+            "title": "Category"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "category",
+          "title",
+          "body",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "NoticeOut",
+        "description": "앱 사용자에게 보여 주는 모양. 쓴 관리자는 담지 않는다."
+      },
       "NotificationList": {
         "properties": {
           "items": {
@@ -21110,6 +22316,50 @@
           "created_at"
         ],
         "title": "NotificationOut"
+      },
+      "NudgeOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "text"
+        ],
+        "title": "NudgeOut"
+      },
+      "NudgesOut": {
+        "properties": {
+          "nudges": {
+            "items": {
+              "$ref": "#/components/schemas/NudgeOut"
+            },
+            "type": "array",
+            "title": "Nudges"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "nudges"
+        ],
+        "title": "NudgesOut"
       },
       "PasswordResetCodeConfirmIn": {
         "properties": {
@@ -21759,7 +23009,8 @@
                 "care",
                 "family_group",
                 "ai_record",
-                "support"
+                "support",
+                "chat"
               ]
             },
             "type": "array",
@@ -21821,7 +23072,8 @@
                 "care",
                 "family_group",
                 "ai_record",
-                "support"
+                "support",
+                "chat"
               ]
             },
             "type": "array",
@@ -22181,6 +23433,32 @@
         ],
         "title": "Reminder",
         "description": "월말 정산 알림. 정산 담당자에게만 show=true 로 내려간다."
+      },
+      "ReminderSettingsIn": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "ReminderSettingsIn"
+      },
+      "ReminderSettingsOut": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "ReminderSettingsOut"
       },
       "RepliesOut": {
         "properties": {
