@@ -46,12 +46,23 @@ class DocumentReminder(Base):
     lead_days: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0"
     )  # 급할 때 며칠 전부터(24시간 단위)
+    place: Mapped[str] = mapped_column(
+        String(200), default="", server_default=""
+    )  # 문서에 적힌 장소(일정을 만들 때 넣는다)
+    memo: Mapped[str] = mapped_column(
+        String(300), default="", server_default=""
+    )  # 문서 핵심 내용 한두 문장(일정 메모)
+    prep: Mapped[str] = mapped_column(
+        String(200), default="", server_default=""
+    )  # 준비물·제출 서류(쉼표로 이은 짧은 목록). 있으면 "준비물 챙기셨나요?"로 묻는다
     status: Mapped[str] = mapped_column(String(12), default="proposed")
     event_id: Mapped[str | None] = mapped_column(String(32), nullable=True)  # 만들어진 일정
     asked_count: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0"
     )  # "일정으로 잡을까요?"를 물은 횟수
-    last_asked_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_asked_on: Mapped[date | None] = mapped_column(
+        Date, nullable=True
+    )  # 마지막으로 말했거나 답을 받은 날(그날은 같은 일을 다시 묻지 않는다)
     asked_hours: Mapped[int | None] = mapped_column(
         Integer, nullable=True
     )  # 급한 일을 알린 가장 이른 "몇 시간 전" 칸

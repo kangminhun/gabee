@@ -155,7 +155,7 @@ def test_propose_is_said_once_a_day_up_to_three_times_and_only_when_on(clan):
         _row(db, group, uid)
         first = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-05"))
         assert [n["kind"] for n in first] == ["propose"]
-        assert "일정으로 잡을까요" in first[0]["text"] and "독감 예방접종" in first[0]["text"]
+        assert "일정에 넣어 드릴까요" in first[0]["text"] and "독감 예방접종" in first[0]["text"]
         assert reminders.due_nudges(db, group["id"], uid, now=at("2026-11-05", 18)) == []  # 같은 날
         for day in ("2026-11-06", "2026-11-07"):
             assert len(reminders.due_nudges(db, group["id"], uid, now=at(day))) == 1
@@ -217,7 +217,8 @@ def test_not_urgent_event_is_asked_the_day_after_only_if_unchecked(clan):
         db.commit()
         got = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-13", 9))
         assert [n["kind"] for n in got] == ["followup"]
-        assert "안내문 읽기" in got[0]["text"] and "다시 잡아 드릴까요" in got[0]["text"]
+        assert "안내문 읽기" in got[0]["text"] and "하셨나요" in got[0]["text"]
+        assert "다시 잡아" not in got[0]["text"]  # 일정으로 다시 잡자는 제안은 하지 않는다
         assert reminders.due_nudges(db, group["id"], uid, now=at("2026-11-14", 9)) == []  # 한 번만
         assert db.get(DocumentReminder, "second-row").status == "done"
 
@@ -304,13 +305,22 @@ def test_nudges_and_settings_api(client, clan):
     got = client.post("/ai-assistant/reminders/nudges", headers=a).json()["nudges"]
     assert [n["id"] for n in got] == ["api-1"] and got[0]["kind"] == "propose"
     # 같은 날 다시 열어도 같은 말을 또 하지 않는다
-    assert client.post("/ai-assistant/reminders/nudges", headers=a).json() == {"nudges": []}
+    assert client.post("/ai-assistant/reminders/nudges", headers=a).json() == {
+        "nudges": [],
+        "message": "",
+    }
     # 남의 챙길 일은 보이지 않는다
-    assert client.post("/ai-assistant/reminders/nudges", headers=b).json() == {"nudges": []}
+    assert client.post("/ai-assistant/reminders/nudges", headers=b).json() == {
+        "nudges": [],
+        "message": "",
+    }
     r = client.put("/ai-assistant/reminders/settings", json={"enabled": False}, headers=a)
     assert r.status_code == 200 and r.json() == {"enabled": False}
     assert client.get("/ai-assistant/reminders/settings", headers=a).json() == {"enabled": False}
-    assert client.post("/ai-assistant/reminders/nudges", headers=a).json() == {"nudges": []}
+    assert client.post("/ai-assistant/reminders/nudges", headers=a).json() == {
+        "nudges": [],
+        "message": "",
+    }
     assert client.post("/ai-assistant/reminders/nudges").status_code in (401, 403)
 
 
@@ -331,7 +341,7 @@ def test_a_document_date_already_put_in_the_schedule_is_not_asked_again(clan):
             db,
             group["id"],
             uid,
-            EventCreate(title="현장체험학습", start_date=date(2026, 11, 12), source="chat"),
+            EventCreate(title="독감 예방접종 안내", start_date=date(2026, 11, 12), source="chat"),
         )
         assert reminders.due_nudges(db, group["id"], uid, now=at("2026-11-05")) == []
         db.refresh(r)
@@ -339,3 +349,282 @@ def test_a_document_date_already_put_in_the_schedule_is_not_asked_again(clan):
         # 이어서 급한 일로 미리 알려 준다(시각이 없으면 아침 9시 기준)
         got = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-11", 10))
         assert [n["kind"] for n in got] == ["urgent"]
+
+
+def _put_event(db, group, uid, title, day=date(2026, 11, 12), start=None):
+    from app.features.schedule import service as schedule_service
+    from app.features.schedule.schemas import EventCreate
+
+    return schedule_service.create(
+        db,
+        group["id"],
+        uid,
+        EventCreate(title=title, start_date=day, start_time=start, source="manual"),
+    )
+
+
+def test_scheduled_event_gets_the_documents_place_time_and_key_memo(clan, monkeypatch):
+    """문서에 장소·시각이 적혀 있으면 일정에 넣고, 메모에는 핵심 내용만 적는다. 없으면 고정 문구."""
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    monkeypatch.setattr(
+        doc_ai,
+        "plan_reminders",
+        _plans(
+            doc_ai.ReminderPlan(
+                "현장체험학습",
+                "2026-11-12",
+                "08:40",
+                True,
+                2,
+                place="국립중앙박물관 [주소]",
+                memo="도시락과 물을 챙겨 오세요 [가족:abc]",
+            ),
+            P("독감 예방접종 확인서 제출", "2026-11-12"),
+        ),
+    )
+    with SessionLocal() as db:
+        item = _doc(db, group, uid, "2026-11-12")
+        assert reminders.plan(db, group["id"], uid, item, now=at("2026-11-05")) == 2
+        rows = {r.title: r for r in db.scalars(select(DocumentReminder))}
+        trip, flu = rows["현장체험학습"], rows["독감 예방접종 확인서 제출"]
+        assert (trip.place, trip.memo) == ("국립중앙박물관", "도시락과 물을 챙겨 오세요")
+        reminders.resolve(db, group["id"], uid, trip.id, "schedule", now=at("2026-11-05"))
+        reminders.resolve(db, group["id"], uid, flu.id, "schedule", now=at("2026-11-05"))
+        got = db.get(Event, db.get(DocumentReminder, trip.id).event_id)
+        assert (got.place, got.memo, got.start_time) == (
+            "국립중앙박물관",
+            "도시락과 물을 챙겨 오세요",
+            time(8, 40),
+        )
+        plain = db.get(Event, db.get(DocumentReminder, flu.id).event_id)
+        assert plain.place == "" and plain.memo == "올려 주신 문서에서 가져왔어요"
+
+
+def test_several_nudges_are_said_as_one_tidy_message_and_one_stays_a_sentence(clan):
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        _row(db, group, uid, title="현장체험학습 참가 동의서 제출", due_date=date(2026, 11, 7))
+        _row(db, group, uid, title="학부모 상담 주간", due_date=date(2026, 11, 7), id="second-row")
+        found = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-06"))
+        assert [n["kind"] for n in found] == ["propose", "propose"]
+        msg = reminders.compose(found)
+        assert msg.startswith("확인해 드릴 게 2가지 있어요.")
+        assert msg.count("일정에 넣어 드릴까요?") == 1  # 제목은 한 번만
+        assert "**현장체험학습 참가 동의서 제출**\n- 일시: 내일(11월 7일)" in msg
+        assert "**학부모 상담 주간**\n- 일시: 내일(11월 7일)" in msg
+        assert "다 넣어줘" in msg
+        assert reminders.compose(found[:1]) == found[0]["text"]  # 하나뿐이면 문장 그대로
+        assert reminders.compose([]) == ""
+
+
+def test_mixed_nudges_put_urgent_first_and_api_returns_the_message(client, clan):
+    a, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        late = _row(
+            db, group, uid, title="체험학습", due_date=date(2026, 11, 7), urgent=True, lead_days=1
+        )
+        reminders.resolve(db, group["id"], uid, late.id, "schedule", now=at("2026-11-05"))
+        _row(db, group, uid, title="상담 신청", due_date=date(2026, 11, 20), id="second-row")
+        found = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-06", 12))
+        kinds = [n["kind"] for n in found]
+        assert kinds == ["urgent", "propose"]
+        msg = reminders.compose(found)
+        assert msg.index("곧 다가오는") < msg.index("일정에 넣어 드릴까요?")
+        assert "- 남은 시간: 약 21시간" in msg
+    body = client.post("/ai-assistant/reminders/nudges", headers=a).json()
+    assert body["nudges"] == [] and body["message"] == ""  # 이미 말한 것은 다시 주지 않는다
+
+
+def test_prep_list_is_asked_as_checklist_and_prepared_stops_further_notices(clan):
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        r = _row(
+            db,
+            group,
+            uid,
+            title="현장체험학습",
+            due_date=date(2026, 11, 7),
+            due_time=time(8, 40),
+            urgent=True,
+            lead_days=2,
+            prep="도시락, 물, 편한 운동화",
+            memo="학교 앞 출발",
+        )
+        first = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-05", 9))
+        assert (
+            "‘현장체험학습’을 찾았어요. 준비물은 **도시락, 물, 편한 운동화**예요. 일정에"
+            in first[0]["text"]
+        )
+        reminders.resolve(db, group["id"], uid, r.id, "schedule", now=at("2026-11-05", 9))
+        event = db.get(Event, db.get(DocumentReminder, r.id).event_id)
+        assert (
+            event.memo == "학교 앞 출발 준비물: 도시락, 물, 편한 운동화"
+        )  # 메모에 없으면 준비물을 덧붙인다
+        got = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-06", 10))
+        assert [n["kind"] for n in got] == ["urgent"]
+        assert "준비물은 **도시락, 물, 편한 운동화**예요." in got[0]["text"]
+        assert got[0]["text"].endswith("준비물은 다 챙기셨나요?")
+        assert got[0]["prep"] == "도시락, 물, 편한 운동화" and got[0]["title"] == "현장체험학습"
+        # "다 챙겼어" -> 미리 알림은 그만하고 일정은 체크하지 않는다
+        out = reminders.resolve(db, group["id"], uid, r.id, "prepared", now=at("2026-11-06", 10))
+        assert out["status"] == "scheduled" and db.get(Event, event.id).checked is False
+        assert reminders.due_nudges(db, group["id"], uid, now=at("2026-11-07", 7)) == []
+        # 일정이 지난 뒤에는 했는지 한 번 물어본다
+        assert [
+            n["kind"] for n in reminders.due_nudges(db, group["id"], uid, now=at("2026-11-08", 9))
+        ] == ["followup"]
+
+
+def test_without_a_prep_list_the_notice_keeps_the_general_question(clan):
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        r = _row(db, group, uid, due_date=date(2026, 11, 7), urgent=True, lead_days=1)
+        reminders.resolve(db, group["id"], uid, r.id, "schedule", now=at("2026-11-05"))
+        got = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-06", 12))
+        assert got[0]["text"].endswith("준비는 되셨나요?") and "준비물" not in got[0]["text"]
+
+
+def test_once_answered_or_told_the_same_item_is_not_asked_again_that_day(clan):
+    """답을 했거나 이미 말한 일은 그날 다시 묻지 않는다(5분마다 반복하지 않는다). 다음 날에 이어서 챙긴다."""
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        r = _row(
+            db, group, uid, title="체험학습", due_date=date(2026, 11, 7), urgent=True, lead_days=2
+        )
+        # 오늘 "일정에 넣어줘"라고 답했다 -> 24시간 안이어도 오늘은 더 묻지 않는다
+        reminders.resolve(db, group["id"], uid, r.id, "schedule", now=at("2026-11-06", 12))
+        for minute in (5, 10, 15):
+            assert (
+                reminders.due_nudges(db, group["id"], uid, now=at("2026-11-06", 12, minute)) == []
+            )
+        # 다음 날 아침에는 챙긴다. 그리고 한 번 말했으면 그날 안에 반복하지 않는다
+        first = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-07", 7))
+        assert [n["kind"] for n in first] == ["urgent"]
+        for minute in (5, 10, 15):
+            assert reminders.due_nudges(db, group["id"], uid, now=at("2026-11-07", 7, minute)) == []
+
+
+def test_composed_message_uses_the_chat_bubble_markdown_and_time_order():
+    """채팅 말풍선은 ## 제목·- 목록·**굵게**를 보여 주고 빈 줄은 지운다. 그 서식에 맞춰 한 줄씩 적는다."""
+    urgent = [
+        {
+            "kind": "urgent",
+            "text": "x",
+            "title": "학부모 상담 주간",
+            "when": "내일(11월 7일) 오후 2시",
+            "place": "",
+            "prep": "알림장",
+            "hours": 25,
+            "at": "2026-11-07T14:00:00",
+        },
+        {
+            "kind": "urgent",
+            "text": "x",
+            "title": "현장체험학습",
+            "when": "내일(11월 7일) 오전 8시 40분",
+            "place": "국립중앙박물관",
+            "prep": "도시락, 물",
+            "hours": 20,
+            "at": "2026-11-07T08:40:00",
+        },
+    ]
+    msg = reminders.compose(urgent)
+    assert msg.split("\n") == [
+        "확인해 드릴 게 2가지 있어요.",
+        "## 곧 다가오는 일정이에요",
+        "**현장체험학습**",
+        "- 일시: 내일(11월 7일) 오전 8시 40분",
+        "- 장소: 국립중앙박물관",
+        "- 준비물: **도시락, 물**",
+        "- 남은 시간: 약 20시간",
+        "**학부모 상담 주간**",
+        "- 일시: 내일(11월 7일) 오후 2시",
+        "- 준비물: **알림장**",
+        "- 남은 시간: 약 25시간",
+        "준비물은 다 챙기셨나요?",
+    ]
+    assert "\n\n" not in msg and "•" not in msg  # 빈 줄·점 목록은 말풍선에서 깨진다
+
+
+def test_wording_uses_natural_particles_and_clock_words():
+    assert reminders._josa("현장체험학습", "을", "를") == "을"
+    assert reminders._josa("독감 예방접종 확인서 제출", "을", "를") == "을"
+    assert reminders._josa("상담 신청서", "을", "를") == "를"
+    assert reminders._josa("체험학습", "이", "가") == "이"
+    assert reminders._josa("학부모 상담", "은", "는") == "은"
+    assert reminders._josa("소풍", "은", "는") == "은"
+    assert reminders._josa("피아노", "은", "는") == "는"
+    assert reminders._clock(time(8, 40)) == "오전 8시 40분"
+    assert reminders._clock(time(14, 0)) == "오후 2시"
+    assert reminders._clock(time(0, 5)) == "오전 12시 5분"
+    assert reminders._clock(time(12, 0)) == "오후 12시"
+    today = date(2026, 11, 6)
+    assert (
+        reminders._when_text(date(2026, 11, 7), time(8, 40), today)
+        == "내일(11월 7일) 오전 8시 40분"
+    )
+    assert reminders._when_text(date(2026, 11, 6), None, today) == "오늘(11월 6일)"
+    assert reminders._when_text(date(2026, 11, 8), None, today) == "모레(11월 8일)"
+    assert reminders._when_text(date(2026, 11, 13), None, today) == "11월 13일(금)"
+
+
+def test_an_event_that_existed_before_the_document_is_adopted_not_asked_again(clan):
+    """문서를 올리기 전부터 같은 날짜에 같은 일이 일정에 있으면 "일정으로 잡을까요?"를 묻지 않고 그 일정을 챙긴다."""
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        event = _put_event(db, group, uid, "독감 예방접종 확인서 내기")
+        r = _row(db, group, uid, urgent=True, lead_days=1)  # 일 이름: 독감 예방접종
+        assert r.created_at is not None and event.created_at <= r.created_at
+        assert reminders.due_nudges(db, group["id"], uid, now=at("2026-11-05")) == []
+        db.refresh(r)
+        assert r.status == "scheduled" and r.event_id == event.id
+        got = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-11", 10))
+        assert [n["kind"] for n in got] == ["urgent"]
+
+
+def test_same_day_items_are_matched_to_their_own_events_not_all_to_one(clan):
+    """같은 날 항목이 여럿이면 이름이 맞는 일정에만 연결한다. 일정 하나가 그날 모든 항목을 대신하지 않는다."""
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        a = _row(db, group, uid, title="참가 동의서 제출", due_date=date(2026, 11, 7))
+        b = _row(db, group, uid, title="현장체험학습", due_date=date(2026, 11, 7), id="second-row")
+        c = _row(db, group, uid, title="학부모 상담", due_date=date(2026, 11, 7), id="third-row")
+        ev = _put_event(
+            db, group, uid, "참가 동의서 내기", day=date(2026, 11, 7)
+        )  # 문서를 올린 뒤에 만든 일정
+        got = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-06"))
+        assert sorted(n["id"] for n in got) == ["second-row", "third-row"]  # 맞는 것만 빠진다
+        db.refresh(a)
+        assert a.status == "scheduled" and a.event_id == ev.id
+        for r in (b, c):
+            db.refresh(r)
+            assert r.status == "proposed" and r.event_id is None
+
+
+def test_an_unrelated_event_on_the_same_day_does_not_count_as_scheduled(clan):
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        _put_event(db, group, uid, "치과 정기 검진")
+        _row(db, group, uid)  # 독감 예방접종
+        got = reminders.due_nudges(db, group["id"], uid, now=at("2026-11-05"))
+        assert [n["kind"] for n in got] == ["propose"]
+
+
+def test_an_earlier_event_at_the_same_time_counts_as_the_same_task(clan):
+    _, _, group, ids = clan
+    uid = ids["강민훈"]
+    with SessionLocal() as db:
+        event = _put_event(db, group, uid, "소풍", start=time(8, 40))
+        r = _row(db, group, uid, title="현장체험학습", due_time=time(8, 40))
+        assert reminders.due_nudges(db, group["id"], uid, now=at("2026-11-05")) == []
+        db.refresh(r)
+        assert r.event_id == event.id

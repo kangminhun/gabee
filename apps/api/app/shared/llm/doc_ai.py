@@ -239,6 +239,12 @@ REMIND_SYSTEM = (
     "글에 있는 이름·전화번호·주소는 label 에 쓰지 않습니다. [가족:…] 같은 표시는 그대로 두지 말고 빼세요.\n"
     "- urgent: 미리 준비하거나 놓치면 곤란한 일(제출·납부 마감, 예약·진료, 준비물이 있는 행사)이면 true, 알아 두면 되는 일이면 false.\n"
     "- lead_days: urgent 일 때 며칠 전부터 알릴지 1~3. 준비 시간이 필요할수록 크게(보통 1, 서류 제출·납부는 2, 큰 준비물은 3). urgent 가 false 면 0.\n"
+    "- place: 그 일을 하는 장소가 글에 적혀 있으면 짧게(60자 안, 예: '국립중앙박물관', '3학년 2반 교실'). 없으면 비웁니다. "
+    "개인 집 주소·사람 이름·연락처는 쓰지 않습니다.\n"
+    "- prep: 그 일에 필요한 준비물·제출 서류가 글에 적혀 있으면 쉼표로 이은 짧은 목록(80자 안, 예: '도시락, 물, 편한 운동화'). "
+    "없으면 비웁니다. 글에 없는 것을 지어내지 않습니다.\n"
+    "- memo: 그 일에 대한 문서의 핵심 내용 한두 문장(100자 안: 준비물·제출처·유의사항 등). 글에 없는 내용을 지어내지 않고, "
+    "시각과 장소는 time·place 에 적으므로 memo 에 되풀이하지 않습니다. 이름·연락처·주소는 쓰지 않고 [..] 표시는 빼세요.\n"
     "챙길 일이 없으면 빈 배열로 보고합니다."
 )
 
@@ -258,6 +264,9 @@ REMIND_TOOL = {
                         "time": {"type": "string"},
                         "urgent": {"type": "boolean"},
                         "lead_days": {"type": "integer"},
+                        "place": {"type": "string"},
+                        "prep": {"type": "string"},
+                        "memo": {"type": "string"},
                     },
                     "required": ["label", "date", "urgent"],
                 },
@@ -275,6 +284,9 @@ class ReminderPlan:
     time: str  # HH:MM 또는 빈 문자열
     urgent: bool
     lead_days: int
+    place: str = ""  # 글에 적힌 장소(없으면 빈 문자열)
+    memo: str = ""  # 문서 핵심 내용 한두 문장
+    prep: str = ""  # 준비물·제출 서류(쉼표로 이은 목록, 없으면 빈 문자열)
 
 
 def plan_reminders(title: str, text: str, dates: list[str], today: str) -> list[ReminderPlan]:
@@ -308,6 +320,9 @@ def plan_reminders(title: str, text: str, dates: list[str], today: str) -> list[
                 time=str(r.get("time", "") or "").strip(),
                 urgent=r.get("urgent") is True,
                 lead_days=lead if isinstance(lead, int) and not isinstance(lead, bool) else 0,
+                place=str(r.get("place", "") or "").strip(),
+                memo=str(r.get("memo", "") or "").strip(),
+                prep=str(r.get("prep", "") or "").strip(),
             )
         )
     return out

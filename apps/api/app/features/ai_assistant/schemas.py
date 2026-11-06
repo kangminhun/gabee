@@ -115,6 +115,7 @@ class NudgeOut(BaseModel):
 
 class NudgesOut(BaseModel):
     nudges: list[NudgeOut]
+    message: str = ""  # 여러 개를 한 번에 보기 좋게 묶은 말(하나뿐이면 그 문장, 없으면 빈 문자열). 앱은 이것만 보여 준다
 
 
 class ReminderSettingsIn(BaseModel):

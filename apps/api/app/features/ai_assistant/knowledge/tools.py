@@ -75,7 +75,7 @@ TOOL_SPECS = [
     {
         "name": "resolve_reminder",
         "description": "시스템 안내의 '챙길 일' 목록에 있는 한 건에 대한 사용자의 답을 반영한다. 사용자가 답한 뒤에만 부른다. "
-        "action: schedule(일정으로 잡아 달라고 함) · done(이미 했다고 함) · redo_today(아직 안 했으니 오늘 일정으로 다시 잡아 달라고 함) · "
+        "action: schedule(일정으로 잡아 달라고 함) · done(이미 했다고 함) · prepared(준비물·준비를 다 챙겼다고 함. 일정이 끝난 게 아니라 done 이 아님) · redo_today(아직 안 했으니 오늘 일정으로 다시 잡아 달라고 함) · "
         "dismiss(그만 알려 달라고 함). 사용자가 답하지 않았으면 절대 부르지 않는다.",
         "input_schema": {
             "type": "object",

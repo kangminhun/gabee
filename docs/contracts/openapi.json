@@ -20551,6 +20551,11 @@
             },
             "type": "array",
             "title": "Nudges"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
           }
         },
         "type": "object",

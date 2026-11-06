@@ -49,7 +49,7 @@ export default function AiAssistantScreen({ onBell, bellBadge, emptyAction }) {
     if (!(await voice.start())) stopListening();
   };
   const auth = useAuth();
-  useNudges({ enabled: Boolean(auth.user?.id), onNudges: addAssistantMessages }); // 앱을 열면 챙길 일을 먼저 말한다
+  useNudges({ enabled: Boolean(auth.user?.id), busy: phase === "thinking" || phase === "reading", onNudges: addAssistantMessages }); // 앱을 열면(켜 두는 동안에도 5분마다) 챙길 일을 먼저 말한다. 가비가 답하는 중에는 끼어들지 않는다
   // 대화 저장 키: 로그인한 회원은 사용자 id, 익명 계정(개발용 토큰)은 토큰에서 만든 값. 로그인 확인 중에는 null
   const scope = auth.status === "loading" ? null : auth.user?.id ? `user-${auth.user.id}` : legacyStorageScope();
   const { sessions, currentId, startNew, open, remove } = useSessions({ messages, load, reset, scope });

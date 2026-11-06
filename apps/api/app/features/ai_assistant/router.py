@@ -65,7 +65,11 @@ def reminder_nudges(
     db: Session = Depends(get_db),
 ) -> NudgesOut:
     """앱을 열 때 가비가 먼저 할 말. 한 번 돌려준 말은 다시 돌려주지 않는다(스위치가 꺼져 있으면 빈 목록)."""
-    return NudgesOut(nudges=[NudgeOut(**n) for n in reminders.due_nudges(db, group_id, user.id)])
+    found = reminders.due_nudges(db, group_id, user.id)
+    return NudgesOut(
+        nudges=[NudgeOut(**{k: n[k] for k in ("id", "kind", "text")}) for n in found],
+        message=reminders.compose(found),
+    )
 
 
 @router.get("/reminders/settings", response_model=ReminderSettingsOut)

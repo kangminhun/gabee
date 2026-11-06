@@ -248,14 +248,15 @@ export const uploadPhoto = uploadFile;
 
 /**
  * 앱을 열 때 가비가 먼저 할 말(일정으로 잡을까요 / 미리 알림 / 하셨나요)을 받는다. 서버는 한 번 준 말을 다시 주지 않는다.
+ * 여러 개는 서버가 한 덩어리로 묶어 주므로 말풍선 하나(`message`)만 쓴다.
  * 먼저 말하기는 부가 기능이라 서버 주소가 없거나 호출이 실패하면 오류를 보이지 않고 빈 목록을 돌려준다.
- * @returns {Promise<{ id: string, kind: "propose" | "urgent" | "followup", text: string }[]>}
+ * @returns {Promise<string[]>} 채팅에 넣을 말(없으면 빈 배열, 있으면 한 개)
  */
 export async function fetchNudges() {
   if (!isApiConfigured()) return [];
   try {
     const res = await apiFetch("/ai-assistant/reminders/nudges", { method: "POST" });
-    return (res.nudges ?? []).map(({ id, kind, text }) => ({ id, kind, text }));
+    return res.message ? [res.message] : [];
   } catch {
     return [];
   }
