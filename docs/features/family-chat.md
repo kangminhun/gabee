@@ -203,6 +203,7 @@
 - **말풍선**(`MessageBubble`): 내 말풍선의 시각 위(왼쪽 아래)에 0 보다 클 때만 작은 꿀색 숫자를 보인다(접근성 라벨 "아직 N명이 읽지 않았어요"). 모두 읽었으면 아무것도 보이지 않는다.
 - **말풍선 폭 수정**: 웹(react-native-web)에서 상대(왼쪽) 말풍선이 내용 폭인 column 의 70% 로 계산돼 "강/남/구" 처럼 한 글자씩 줄바꿈되던 문제를, 상대 column 에 `maxWidth: "80%"`(row 기준) 를 주고 상대 말풍선의 70% 를 100% 로 바꿔 고쳤다(`tests/bubblelayout.test.js`).
 - **소통 탭 방 행**(`RoomRow`, `FamilyChatScreen`): 화면이 올 때마다 한 번 `GET /family-chat/unread` 를 `getRoomInfo`·`listMessages` 와 함께 부른다(폴링 없음, 실패해도 목록은 그대로). 오른쪽 아래에 복숭아색 원 배지(99 초과는 "99+", 0 이면 숨김)를 보이고 안 읽은 수가 있으면 마지막 메시지를 굵게 한다. 접근성 라벨에 수가 들어간다. 채팅방에서 돌아오면(포커스) 다시 불러 갱신된다.
+- **소통 탭 목록 모양(2026-11-09)**: 채팅방 줄 전체를 한 장의 둥근 흰 카드(`Card tone="white"`, `FamilyChatScreen` 의 `roomCard`) 안에 두고 줄 사이에만 구분선을 그린다(마지막 줄은 없음). 가족 전체방은 가족(people) 아이콘이 든 육각형 아바타(`shared/components/HexAvatar.js`, 꼭짓점 계산은 `shared/hexagon.js` 의 `hexPoints`, 이미 설치된 `react-native-svg` 사용), 1:1 방은 옅은 복숭아색 테두리를 두른 원형 프로필이다. 새 대화 버튼은 `+` 아이콘이다. 제목("우리 도란도란")·배경은 그대로다. 시험은 `tests/chatlistcard.test.js`.
 - 대화 글자는 이 호출들에 없다(메시지 번호와 사용자 id 만 오간다). 일반 전송과 읽음 처리는 AI 를 부르지 않는다.
 - **"여기까지 읽었습니다" 구분선(17번)**: 방에 들어올 때 내 마지막 읽음 메시지 바로 뒤, 첫 안 읽은 메시지 위에 가운데 정렬 한 줄(양쪽 가는 선 + 꿀색 글자)을 보이고, 입장하면 그 위치(화면 위쪽)로 스크롤한다(카카오톡 방식). 구분선이 없으면 이전처럼 맨 아래로 간다.
   - **기준 고정**(`useReadBaseline.js`): 방 정보가 준비되면 즉시 `GET /family-chat/unread` 를 한 번 불러 `{lastRead, unread}` 를 고정한다(서버 변경 없음). 읽음 올리기(`useReadMarker`)는 입장 약 0.8초 뒤라 그보다 먼저 요청이 나가고, 이후 읽음이 올라가도 구분선은 그대로다. 방이 바뀌면 초기화, 실패하거나 1.2초 안에 못 받으면 구분선 없이 열린다.
@@ -531,6 +532,14 @@
 - **전제(사용자 결정)**: 모든 회원이 회원가입 단계에서 AI 동의를 한다. 다만 **이 동의 화면은 `release/1.1` 에 아직 없다**(현재 가입 화면에는 AI 동의가 없고, 동의서 화면은 테스트 참여 동의다 — 팀원 작업 중). 이 전제가 갖춰지기 전에는 AI 전송에 대한 설명·동의를 받는 화면이 없다. 이 전제 아래에서 AI 패널(`AiPanel.js`)에서 **"AI 기능 켜기"·"AI 끄기" 버튼, 동의 안내 카드(`AiConsentCard`, 파일 삭제), 켜기 직전 확인, 관리자 안내 문구를 모두 없앴다.** 패널에는 상시 안내문(`PANEL_NOTICE`)·남은 횟수·**"대화 분석하기"** 만 남는다.
 - 이 가족의 AI 설정이 꺼져 있는 경우(예전에 꺼 둔 가족)에는 "대화 분석하기"를 눌러도 바로 켜지 않고, 켜는 것이 **가족 전체에 적용된다**는 확인 카드(`ENABLE_ON_ANALYZE_*`: "가족의 AI 기능이 꺼져 있어요" + 설명 + "켜고 분석하기"/"취소")를 먼저 보인다. **"켜고 분석하기"를 눌렀을 때만** `PUT /family-chat/ai/settings`(enabled true)로 켠 뒤 분석하고, 취소하면 아무것도 켜지지 않는다(안 켜면 서버가 `ai_not_enabled` 로 막는다). 이미 켜져 있으면 확인 없이 곧바로 분석한다. 끄는 UI는 없다(서버 API 는 구성원 누구나 가능, #160 — 앱에 끄는 화면이 없는 점은 후속 과제).
 - `tests/privacycopy.test.js`·`privacypreview.test.js` 의 동의 흐름 시험(켜기 확인·관리자만 끄기 등)은 이 정책 변경으로 새 시험(버튼 없음, 꺼져 있을 때만 분석 직전에 켬, PUT 호출 위치 허용 목록 유지)으로 바꿨다. 동의 문구(`privacyCopy.js`)는 가입 동의 화면 등에서 쓸 수 있어 남겼다.
+
+## 1:1 채팅방 나가기 (2026-11-09, 1차)
+- 요구사항: `docs/requirements/family-chat.md` "1:1 채팅방 나가기".
+- **서버**: `POST /family-chat/rooms/{room_id}/leave`(204). `service.leave_room` 이 방 줄을 잠근 뒤(`repo.lock_room`, 두 사람이 동시에 나가도 마지막 사람이 지운다) 내 참여와 내 방별 기록(공지 숨김·읽음 표시·알림 끄기)을 지운다(`repo.remove_room_member`). 남은 사람이 있으면 방의 `direct_key` 를 `left:<나간 사람 id>:<방 id>` 로 바꿔(DB 구조 변경 없음) 같은 두 사람의 새 방을 만들 수 있게 하고, 아무도 안 남으면 `shared/group_purge.purge_room` 이 모델 메타데이터로 방의 모든 줄(메시지·첨부·반응·고정·읽음 등)과 방 줄을 한 트랜잭션으로 지우고 커밋 뒤 채팅 사진·문서 파일을 지운다. 가족 전체방은 400 `cannot_leave_family_room`, 내 방이 아니거나 이미 나갔으면 404.
+- `RoomOut.peer_left`(bool): 상대가 나가 읽기 전용인 방. 이때 `peer_user_id` 는 나간 사람이다. 이런 방에 글·사진·파일을 보내면 409 `peer_left_room`(`service.ensure_can_send`), @가비 는 기존 규칙(`peer_left`)으로 막힌다. 읽기·반응은 허용.
+- 시험: `family_chat/tests/test_leave_direct_room.py`(나가기·상대 읽기 전용·전송 막기·새 방·가족방 거절·404·읽음/알림 정리·둘 다 나가면 삭제와 파일 삭제·외래 키 검사를 켠 삭제), 앱 `tests/leaveroom.test.js`.
+- **앱**: 방 줄을 밀면 `SwipeableRoomRow` 가 1:1 방에만 "알림 끄기 | 나가기"(나가기는 오류 색)를 보이고, 누르면 `FamilyChatScreen` 의 확인창(`ConfirmDialog`)을 거쳐 `leaveRoom` 을 부른 뒤 성공하면 목록에서 지운다(실패하면 안내만). 상대가 나간 방은 목록 줄이 "상대방이 나갔어요"로 보이고(`buildRoomRows` 의 `peerLeft`), 열면 입력창 대신 "상대방이 나가서 메시지를 보낼 수 없어요" 안내가 보인다(`ChatRoomScreen`, 라우트 파라미터 `peerLeft`).
+- 남은 일(2차): 같은 방을 다시 이어 쓰되 나간 사람은 이후 메시지만 보기.
 
 ## 채팅방 알림 끄기 (서버, release/1.1)
 - `PUT /family-chat/rooms/{room_id}/mute {muted}` → 200 `{room_id, muted}`(멱등). 방 접근 규칙은 `resolve_room` 과 같다: 다른 가족의 방·내가 참여자가 아닌 1:1 방·없는 방은 404. `GET /family-chat/rooms` 의 각 방과 1:1 방 열기(`POST /rooms/direct`) 응답에 `muted: bool`(기본 false)이 붙는다.
