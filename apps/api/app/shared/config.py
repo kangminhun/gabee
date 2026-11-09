@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     ingest_llm_mask: bool = False  # 글을 Claude 로 가리고 가족 이름 후보를 문맥으로 판단한다
     ingest_ocr_model: str = "claude-sonnet-5-5"  # 표·머리말 구분이 좋은 모델
     ingest_mask_model: str = ""  # 비우면 llm_model(Haiku)
+    # 가족방 사진이 문서 사진인지 Claude 로 가린다(기본 false: 로컬 OCR 판별만). 켜면 글자가 있는 사진이 Anthropic API 로 전송된다(docs/adr/0015)
+    photo_judge_llm: bool = False
+    photo_judge_model: str = ""  # 비우면 llm_model(Haiku)
     ingest_mask_chunk_chars: int = 6000  # 가리기 호출 한 번에 보내는 최대 글자 수(긴 문서는 나눠서)
     ingest_pdf_max_pages: int = 20  # Claude 로 읽는 PDF 최대 쪽 수(비용 상한)
     # Claude 연결 실패(llm_unavailable)로 failed 가 될 파일을 자동으로 다시 처리하는 횟수와 기다리는 시간(n번째 재시도는 n×이 초)
@@ -94,11 +97,10 @@ class Settings(BaseSettings):
     # 테스트 참여 동의서에 동의한 회원만 API 를 쓸 수 있게 한다(기본은 꺼짐). 앱의 동의서 버전(CONSENT_VERSION)과 같게 둔다.
     require_tester_consent: bool = False
     tester_consent_version: str = "v0.2"
-    # 서비스 운영자 허용 목록(app/shared/auth.py require_operator): 쉼표로 구분한 사용자 id. 비어 있거나 없으면 아무도 허용하지 않는다.
-    # ops_admin = 운영 관리자 페이지, service_admin = 서비스 관리자 페이지이며 서로를 포함하지 않는다.
+    # 통합관리자 허용 목록(app/shared/auth.py require_operator("admin")): 쉼표로 구분한 사용자 id. 비어 있거나 없으면 아무도 허용하지 않는다.
+    # 서비스 관리(/admin/service/*)와 운영 관리(/admin/ops/*)를 함께 연다(2026-11-06 결정: 권한은 통합관리자 하나).
     # 실제 id 는 환경변수(.env·비밀 관리)에만 두고 코드·Git·문서에 넣지 않는다.
-    ops_admin_user_ids: str = ""
-    service_admin_user_ids: str = ""
+    admin_user_ids: str = ""
     # 구독·통신비 서버 API(/billing/subscriptions*) 사용 여부(기본 꺼짐). 지갑 탭에서 구독 기능을 빼면서 닫았다. 꺼져 있으면 403 subscription_disabled 로 막고,
     # 일정 추천도 구독 결제일을 읽지 않는다. 테이블과 데이터는 그대로 둔다.
     subscription_api_enabled: bool = False
