@@ -258,3 +258,25 @@ def test_no_share_tool_when_family_ai_is_off(client, clan):
 
         rag_chat.ask(db, clan["gid"], "안녕", post=post, personal=True)
     assert "prepare_share" not in [t["name"] for t in seen[0]["tools"]]
+
+
+def test_after_someone_left_the_direct_room_a_new_room_is_used(client, clan, monkeypatch):
+    def send():
+        out, _ = _chat(
+            client, clan["me"], monkeypatch, _call({"to": "민수", "text": "안녕"}), _text("확인")
+        )
+        token = out["proposals"][0]["token"]
+        res = client.post("/ai-assistant/agent/confirm", json={"token": token}, headers=clan["me"])
+        assert res.status_code == 200
+
+    send()
+    rooms = client.get("/family-chat/rooms", headers=clan["brother"]).json()
+    old = next(r for r in rooms if r["kind"] == "direct")["id"]
+    assert client.post(f"/family-chat/rooms/{old}/leave", headers=clan["brother"]).status_code in (
+        200,
+        204,
+    )
+    send()
+    rooms = client.get("/family-chat/rooms", headers=clan["brother"]).json()
+    new = next(r for r in rooms if r["kind"] == "direct")
+    assert new["id"] != old and new["unread"] == 1
