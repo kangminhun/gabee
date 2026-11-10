@@ -41,6 +41,10 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date
 
+from app.shared.weekly_sources import (
+    SourceRecord,
+)  # 재료 수집 통로(shared)가 주인이라 여기서 가져다 쓴다
+
 MAX_TEXT = 120
 MAX_ITEMS = 6
 FALLBACK_TITLE = "이번 주 우리 가족"
@@ -62,17 +66,6 @@ MAX_CANDIDATES = 50
 _DIGITS = re.compile(r"\d+")
 # Cf(서식 문자) 외에 NFKC 로도 없어지지 않는 한글 채움 문자(보이지 않는 Lo 문자)
 _FILLERS = frozenset("ᅟᅠㅤﾠ")
-
-
-@dataclass(frozen=True)
-class SourceRecord:
-    """근거 목록의 재료 한 건. 제목·날짜·시각 말고는 받지 않는다."""
-
-    kind: str  # "event" | "todo" | "document"
-    ref: str  # 원본 기록 id(일정·문서). 화면 이동에 쓴다
-    title: str
-    day: date
-    start_time: str | None = None  # "HH:MM"
 
 
 @dataclass(frozen=True)
