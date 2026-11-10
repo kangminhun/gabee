@@ -2,7 +2,7 @@
 
     cd apps/api
     python -m scripts.reindex_embeddings                      # --check: 읽기 전용 점검(기본)
-    python -m scripts.reindex_embeddings --apply              # 개수만 보여 주고 종료 코드 2 로 끝난다(모델도 안 불러온다)
+    python -m scripts.reindex_embeddings --apply              # 개수만 보여 주고(다시 만들 조각이 있으면) 종료 코드 2 로 끝난다(모델도 안 불러온다)
     python -m scripts.reindex_embeddings --apply --yes        # 실제로 다시 계산한다
     옵션: --batch-size N(기본 128) --group-id <가족 그룹> --limit N(시험용, 이번에 처리할 최대 조각 수)
 
