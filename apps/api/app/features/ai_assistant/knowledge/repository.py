@@ -7,6 +7,7 @@ from sqlalchemy import (
     cast,
     delete,
     distinct,
+    exists,
     false,
     func,
     literal,
@@ -15,7 +16,8 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
+from sqlalchemy.sql.elements import ColumnElement
 
 from .embedding import cosine
 from .models import EMBED_DIM, KnowledgeChunk, KnowledgeItem, KnowledgeItemRead
@@ -207,7 +209,7 @@ def search_chunks(
     return sorted(scored, key=lambda row: row[2], reverse=True)[:limit]
 
 
-def _stale_where(embedding_model: str, group_id: str | None) -> list:
+def _stale_where(embedding_model: str, group_id: str | None) -> list[ColumnElement[bool]]:
     conds = [KnowledgeChunk.embedding_model != embedding_model]
     if group_id:
         conds.append(KnowledgeChunk.group_id == group_id)
@@ -264,12 +266,11 @@ def count_items_missing_model(
     db: Session, embedding_model: str, group_id: str | None = None
 ) -> int:
     """조각은 있는데 지금 모델 조각이 하나도 없어, 의미 검색에서 완전히 빠진 기록 수."""
-    has_current = (
-        select(KnowledgeChunk.item_id).where(KnowledgeChunk.embedding_model == embedding_model)
-    ).scalar_subquery()
-    q = select(func.count(distinct(KnowledgeChunk.item_id))).where(
-        KnowledgeChunk.item_id.not_in(has_current)
+    current = aliased(KnowledgeChunk)
+    has_current = exists().where(
+        current.item_id == KnowledgeChunk.item_id, current.embedding_model == embedding_model
     )
+    q = select(func.count(distinct(KnowledgeChunk.item_id))).where(~has_current)
     if group_id:
         q = q.where(KnowledgeChunk.group_id == group_id)
     return int(db.scalar(q) or 0)

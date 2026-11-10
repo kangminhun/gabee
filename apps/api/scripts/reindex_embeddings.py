@@ -2,11 +2,13 @@
 
     cd apps/api
     python -m scripts.reindex_embeddings                      # --check: 읽기 전용 점검(기본)
-    python -m scripts.reindex_embeddings --apply              # 개수를 보여 주기만 한다
+    python -m scripts.reindex_embeddings --apply              # 개수만 보여 주고 종료 코드 2 로 끝난다(모델도 안 불러온다)
     python -m scripts.reindex_embeddings --apply --yes        # 실제로 다시 계산한다
     옵션: --batch-size N(기본 128) --group-id <가족 그룹> --limit N(시험용, 이번에 처리할 최대 조각 수)
 
 - 공용 DB 는 DB 담당자만 실행한다. 먼저 --check 로 개수를 본다. Claude Code·개발자는 공용 DB 에 실행하지 않는다.
+- 반드시 서버와 같은 EMBED_MODEL_DIR·DATA_DIR 로 실행한다(이름이 어긋난 채 --apply 하면 의미 검색이 오류 없이 0건이 된다).
+  Docker 이미지에는 scripts/ 가 없어 컨테이너 안에서는 못 돌린다.
 - 이 스크립트는 DATABASE_URL 이 가리키는 DB 를 그대로 쓴다. 어느 DB 인지(종류·호스트)를 먼저 출력한다.
 - 출력과 오류에는 개수만 싣는다. 본문·그룹 id·기록 id·예외 메시지 원문은 찍지 않는다(오류는 클래스 이름만, 종료 코드 1).
 - 모델 폴더의 ONNX 모델로만 --apply 할 수 있다. 해시 임베더(모델 파일이 없을 때의 대체)로는 거부한다.
@@ -15,8 +17,10 @@
 
 import argparse
 import sys
+from typing import Any
 
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 
 from app.features.ai_assistant.knowledge import embedding, service
 from app.features.ai_assistant.knowledge import repository as repo
@@ -39,7 +43,24 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def collect_report(db, current_model: str, group_id: str | None = None) -> dict:
+SERVER_MATCH_WARNING = (
+    "주의: 서버와 같은 설정에서 실행하는지 확인하세요(EMBED_MODEL_DIR·DATA_DIR). "
+    "위 '현재 설정의 모델 이름'이 서버가 쓰는 이름과 다르면, 이대로 다시 만든 조각은 서버가 검색하지 않는 이름이 되어 "
+    "오류 없이 의미 검색이 0건이 됩니다."
+)
+
+
+def model_warnings(dialect: str, current_model: str) -> list[str]:
+    """PostgreSQL 인데 기대 모델이 해시(모델 폴더를 못 찾음)면 알린다. SQLite 는 해시 임베더도 정상이다."""
+    if dialect == "postgresql" and current_model.startswith("hashing-"):
+        return [
+            "경고: 모델 폴더를 찾지 못했어요(model.onnx 없음). 서버는 PostgreSQL 검색에서 이 설정으로 "
+            "동작하지 못해요. EMBED_MODEL_DIR·DATA_DIR 을 서버와 같게 맞췄는지 확인하세요(데이터는 바뀌지 않았어요)."
+        ]
+    return []
+
+
+def collect_report(db: Session, current_model: str, group_id: str | None = None) -> dict[str, Any]:
     """점검 숫자(개수만)."""
     return {
         "current_model": current_model,
@@ -50,7 +71,7 @@ def collect_report(db, current_model: str, group_id: str | None = None) -> dict:
     }
 
 
-def format_report(report: dict, group_id: str | None = None) -> list[str]:
+def format_report(report: dict[str, Any], group_id: str | None = None) -> list[str]:
     lines = [
         f"범위: {'지정한 가족 그룹 1곳' if group_id else '전체'}",
         f"현재 설정의 모델 이름: {report['current_model']}",
@@ -76,9 +97,11 @@ def _progress(done: int, total: int) -> None:
 
 
 def _check(args: argparse.Namespace) -> int:
+    name = embedding.expected_model_name()  # 모델을 불러오지 않는다
     with SessionLocal() as db:
-        report = collect_report(db, embedding.expected_model_name(), args.group_id)
-    print("\n".join(format_report(report, args.group_id)))
+        report = collect_report(db, name, args.group_id)
+        warnings = model_warnings(db.get_bind().dialect.name, name)
+    print("\n".join(format_report(report, args.group_id) + warnings))
     if report["stale_chunks"]:
         print("다시 만들려면 --apply --yes 를 붙여 실행하세요(공용 DB 는 DB 담당자만).")
     return 0
@@ -88,6 +111,18 @@ def _apply(args: argparse.Namespace) -> int:
     if args.batch_size < 1 or (args.limit is not None and args.limit < 1):
         print("--batch-size 와 --limit 은 1 이상이어야 해요.")
         return 1
+    if not args.yes:  # 확인만: 모델을 불러오기 전에 끝낸다
+        name = embedding.expected_model_name()
+        with SessionLocal() as db:
+            report = collect_report(db, name, args.group_id)
+            warnings = model_warnings(db.get_bind().dialect.name, name)
+        print("\n".join(format_report(report, args.group_id) + warnings))
+        if not report["stale_chunks"]:
+            print("다시 만들 조각이 없어요.")
+            return 0
+        print(SERVER_MATCH_WARNING)
+        print("실제로 다시 계산하려면 --yes 를 함께 붙이세요(실행하지 않았어요).")
+        return 2
     embedder = embedding.get_embedder()
     if not isinstance(embedder, embedding.OnnxE5Embedder):
         print(
@@ -101,9 +136,7 @@ def _apply(args: argparse.Namespace) -> int:
         if not report["stale_chunks"]:
             print("다시 만들 조각이 없어요.")
             return 0
-        if not args.yes:
-            print("확인만 했어요. 실제로 다시 계산하려면 --yes 를 함께 붙이세요.")
-            return 0
+        print(SERVER_MATCH_WARNING, flush=True)
         try:
             done = service.reindex(
                 db,

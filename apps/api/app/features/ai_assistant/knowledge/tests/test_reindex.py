@@ -288,14 +288,54 @@ def test_script_apply_refuses_hashing_embedder(client, capsys):
         assert _models(db) == {"old-model": 2}
 
 
-def test_script_apply_requires_yes(client, capsys):
-    embedding.set_embedder(FakeOnnx())
+def _forbid_get_embedder(monkeypatch):
+    def boom():
+        raise AssertionError("get_embedder 를 부르면 안 돼요")
+
+    monkeypatch.setattr(embedding, "get_embedder", boom)
+
+
+def test_script_check_never_loads_the_model(client, capsys, monkeypatch):
+    _forbid_get_embedder(monkeypatch)
     with SessionLocal() as db:
         _seed(db, 2)
-    assert _run(["--apply"]) == 0
+    assert _run(["--check"]) == 0
+    assert "현재 설정의 모델 이름" in capsys.readouterr().out
+
+
+def test_script_apply_without_yes_exits_2_before_loading_model(client, capsys, monkeypatch):
+    _forbid_get_embedder(monkeypatch)
+    with SessionLocal() as db:
+        _seed(db, 2)
+    assert _run(["--apply"]) == 2
     assert "--yes" in capsys.readouterr().out
     with SessionLocal() as db:
         assert _models(db) == {"old-model": 2}
+
+
+def test_script_apply_warns_to_match_server_settings(client, capsys):
+    embedding.set_embedder(FakeOnnx())
+    with SessionLocal() as db:
+        _seed(db, 2)
+    assert _run(["--apply", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "서버와 같은 설정에서 실행하는지 확인하세요" in out
+    assert out.index("서버와 같은 설정") < out.index("reindex 2/2")  # 재계산 전에 경고한다
+
+
+def test_script_warns_when_model_folder_missing_on_postgres_only():
+    from scripts.reindex_embeddings import model_warnings
+
+    assert any(
+        "모델 폴더를 찾지 못했어요" in w for w in model_warnings("postgresql", "hashing-512")
+    )
+    assert model_warnings("postgresql", "onnx-e5-small-ft") == []
+    assert model_warnings("sqlite", "hashing-512") == []  # SQLite 는 해시 임베더도 정상
+
+
+def test_script_check_has_no_folder_warning_on_sqlite(client, capsys):
+    assert _run(["--check"]) == 0  # 시험 환경은 모델 폴더가 없지만 SQLite 라 경고하지 않는다
+    assert "모델 폴더를 찾지 못했어요" not in capsys.readouterr().out
 
 
 def test_script_apply_runs_with_progress_and_is_idempotent(client, capsys):
