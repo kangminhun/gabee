@@ -6,7 +6,10 @@
   (`monitor.status().feature_ready`), 읽다가 예외가 나면 그 재료의 이름만 `unavailable` 에 넣는다. 예외는 종류(클래스 이름)만 기록한다.
 - 입력 상한(약속 30·할 일 30·문서 20): 날짜·시간 순으로 앞에서 자르고 `truncated=True` 로 알린다.
 - `collect` 를 부르는 쪽은 `group_id`·`user_id` 가 실제 구성원 관계인지 먼저 확인해야 한다(`ensure_group_member`).
-  제공자는 받은 값으로 자기 기능의 데이터를 읽을 뿐 구성원 여부는 다시 확인하지 않는다."""
+  제공자는 받은 값으로 자기 기능의 데이터를 읽을 뿐 구성원 여부는 다시 확인하지 않는다.
+- **계약(호출 순서)**: 제공자가 실패하면 `collect` 가 `db.rollback()` 을 부른다. 그러니 커밋하지 않은 쓰기(예: 만드는 중인
+  pending 줄)가 있는 세션으로 `collect` 를 부르지 말고, **`collect` 를 먼저 하고 그 뒤에 쓰기·커밋**한다(T26-b 호출 순서).
+  세이브포인트로 바꾸지 않은 것은 SQLite·PostgreSQL 동작 차이 위험 때문이다."""
 
 import logging
 from collections.abc import Callable
@@ -56,7 +59,8 @@ def register_provider(name: str, owner_feature: str, fn: Provider) -> None:
 
 
 def _read(db: Session, name: str, args: tuple) -> list[SourceRecord] | None:
-    """제공자 하나를 읽는다. 쓸 수 없으면 None."""
+    """제공자 하나를 읽는다. 쓸 수 없으면 None. 예외가 나면 세션 전체를 `rollback()` 하므로(계약은 모듈 설명)
+    커밋하지 않은 쓰기가 있는 세션으로 부르면 안 된다."""
     entry = _providers.get(name)
     if entry is None or not monitor.status().feature_ready(entry[0]):
         return None
@@ -73,7 +77,9 @@ def _order(r: SourceRecord) -> tuple:
 
 
 def collect(db: Session, group_id: str, user_id: str, start: date, end: date) -> Collected:
-    """그 구성원의 그 주(start~end 양끝 포함) 재료를 모은다. 날짜·시간 순이고 종류별 상한을 넘으면 앞에서 자른다."""
+    """그 구성원의 그 주(start~end 양끝 포함) 재료를 모은다. 날짜·시간 순이고 종류별 상한을 넘으면 앞에서 자른다.
+
+    제공자 실패 시 `db.rollback()` 을 부르므로, 커밋하지 않은 쓰기가 있는 세션으로 부르지 말고 `collect` 를 먼저 한 뒤 쓰기·커밋한다."""
     out = Collected()
     found: list[SourceRecord] = []
     for name in dict.fromkeys([*EXPECTED, *_providers]):

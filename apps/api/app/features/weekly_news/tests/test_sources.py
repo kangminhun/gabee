@@ -228,13 +228,45 @@ def test_row_with_start_date_ignores_a_conflicting_starts_at(client, family):
     assert _collect(group["id"], ua).records[0].day == date(2026, 11, 4)
 
 
-def test_ownerless_legacy_row_is_visible_to_every_member(client, family):
+def test_ownerless_legacy_rows_count_only_when_shared(client, family):
+    """주인이 없던 옛 줄(그룹 전체가 본다)도 "공유" 계산을 그대로 거친다: 복사본이 있는 줄만 들어가고, 복사본이 없는 옛 줄은 빠진다."""
     a, b, group = family
     ua, ub = _uid(client, a), _uid(client, b)
     _event(client, a, "옛 공용 줄", share_with=[ub])
-    _edit(_row_of("옛 공용 줄", ua), user_id=None)  # 주인이 없던 옛 줄(그룹 전체가 본다)
-    assert "옛 공용 줄" in _titles(_collect(group["id"], ua))
-    assert "옛 공용 줄" in _titles(_collect(group["id"], ub))
+    _event(client, a, "옛 개인 줄")
+    shared_original = _row_of("옛 공용 줄", ua)
+    _edit(shared_original, user_id=None)
+    _edit(_row_of("옛 개인 줄", ua), user_id=None)
+    copy = _row_of("옛 공용 줄", ub)
+    # 지민에게는 복사본이 있는 주인 없는 원본만 공유다. 수진에게는 자기 복사본만 들어간다: 주인 없는 원본은 수진 쪽에서 보면
+    # 공유 상대(주인)가 없어 `with_sharing` 이 공유로 보지 않는다(옛 줄의 한계). 공유 안 한 옛 줄은 둘 다 아니다
+    assert [r.ref for r in _collect(group["id"], ua).records] == [shared_original]
+    assert [r.ref for r in _collect(group["id"], ub).records] == [copy]
+
+
+def test_accepted_request_event_counts_as_shared(client, family):
+    """부탁(같이해요)을 수락해서 생긴 일정(`request_id`)은 `with_sharing` 이 공유로 본다. 할 일로 받으면 체크해야 들어간다."""
+    a, b, group = family
+    ua, ub = _uid(client, a), _uid(client, b)
+    for title, kind in [("부탁 약속", 1), ("부탁 할 일", 2)]:
+        r = client.post(
+            "/schedule/requests",
+            json={"title": title, "start_date": "2026-11-05", "to_ids": [ub]},
+            headers=a,
+        )
+        assert r.status_code == 201, r.text
+        answered = client.post(
+            f"/schedule/requests/{r.json()['id']}/answer",
+            json={"answer": "accepted", "kind": kind},
+            headers=b,
+        )
+        assert answered.status_code == 200, answered.text
+    got = _collect(group["id"], ub)
+    assert _titles(got) == ["부탁 약속"]  # 할 일은 아직 체크 전
+    assert got.records[0].ref == _row_of("부탁 약속", ub)
+    _check(client, b, _row_of("부탁 할 일", ub))
+    assert sorted(_titles(_collect(group["id"], ub))) == ["부탁 약속", "부탁 할 일"]
+    assert _collect(group["id"], ua).records == []  # 부탁을 보낸 사람에게는 일정 줄이 없다
 
 
 # ---------- 일정: 가족 경계 ----------
@@ -295,6 +327,20 @@ def test_document_week_boundary_in_kst(client, family):
     assert all(r.kind == "document" and r.start_time is None for r in got.records)
 
 
+@pytest.mark.parametrize("label", ["진료 확인서", "병원 영수증", "가족관계증명서"])
+def test_document_sensitive_by_label_alone_is_excluded(client, family, label):
+    """`sensitivity` 를 직접 주지 않고 올려도 서비스가 종류 라벨(`SENSITIVE_WORDS`)로 민감 저장하므로 뉴스에서 빠진다."""
+    a, _, group = family
+    _doc(client, a, "라벨로 민감", "2026-11-04T03:00:00+00:00", label=label)
+    _doc(client, a, "그냥 안내", "2026-11-04T03:00:00+00:00", label="안내문")
+    with SessionLocal() as db:
+        stored = db.scalar(
+            select(KnowledgeItem.sensitivity).where(KnowledgeItem.title == "라벨로 민감")
+        )
+    assert stored == "sensitive"  # 시험 전제: 실제 저장 경로가 민감으로 판정했다
+    assert _titles(_collect(group["id"], _uid(client, a)), "document") == ["안내문: 그냥 안내"]
+
+
 def test_sensitive_document_is_excluded(client, family):
     a, _, group = family
     _doc(client, a, "일반 문서", "2026-11-04T03:00:00+00:00")
@@ -325,15 +371,15 @@ def test_family_name_tokens_in_title_are_restored(client, family):
             KnowledgeItem(
                 group_id=group["id"],
                 created_by=_uid(client, a),
-                kind_label="진료 확인서",
-                title=f"[가족:{ub}] 진료 기록 [가족:ghost123]",
+                kind_label="안내문",
+                title=f"[가족:{ub}] 접종 기록 [가족:ghost123]",
                 body_md=SECRET,
                 created_at=datetime(2026, 11, 4, 3, tzinfo=UTC),
             )
         )
         db.commit()
     got = _collect(group["id"], _uid(client, a))
-    assert [r.title for r in got.records] == ["진료 확인서: 수진 진료 기록 가족 구성원"]
+    assert [r.title for r in got.records] == ["안내문: 수진 접종 기록 가족 구성원"]
     assert "[가족:" not in repr(got)
 
 
@@ -404,6 +450,31 @@ def test_provider_exception_is_isolated_rolled_back_and_logged_without_body(fake
     db.rollback.assert_called_once()
     assert "RuntimeError" in caplog.text
     assert SECRET not in caplog.text and "비밀본문" not in caplog.text
+
+
+def test_collect_first_then_write_and_commit_survives_a_failed_provider(
+    client, family, monkeypatch
+):
+    """계약(호출 순서): 제공자가 실패해 `collect` 가 rollback 해도, `collect` 를 먼저 하고 그 뒤에 쓰기·커밋하면 저장된다.
+    (스키마 상태는 진짜를 쓰고 제공자만 가짜로 바꾼다.)"""
+    a, _, group = family
+    monkeypatch.setattr(weekly_sources, "_providers", {})
+    _register("schedule", exc=RuntimeError("실패"), owner="schedule")
+    _register("documents", [_rec("document", "d1")], owner="ai_assistant")
+    with SessionLocal() as db:
+        got = weekly_sources.collect(db, group["id"], _uid(client, a), START, END)
+        assert got.unavailable == ["schedule"] and [r.ref for r in got.records] == ["d1"]
+        db.add(
+            Event(
+                id="after-collect",
+                group_id=group["id"],
+                title="뒤에 쓴 줄",
+                starts_at=datetime(2026, 11, 4, tzinfo=UTC),
+                created_by=_uid(client, a),
+            )
+        )
+        db.commit()
+    assert [e.id for e in _rows("뒤에 쓴 줄")] == ["after-collect"]
 
 
 def test_all_providers_failing_returns_empty_not_exception(fake_registry):
