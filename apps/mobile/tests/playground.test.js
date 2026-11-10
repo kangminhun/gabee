@@ -530,7 +530,7 @@ test("폭탄 채팅: 억울해요 칩은 끝난 말로 판정된 내 마지막 �
 });
 
 
-test("로비 선수 순서: 방장 → 나 → 먼저 들어온 순서 → 아직 안 들어온 가족", () => {
+test("선수 목록: 로비는 참여한 사람만 방장 → 나 → 입장 순, 대기방은 부른 가족 전부", () => {
   const players = [
     { id: "h", name: "엄마", joined: true, host: true },
     { id: "a", name: "아빠", joined: true },
@@ -538,11 +538,11 @@ test("로비 선수 순서: 방장 → 나 → 먼저 들어온 순서 → 아�
     { id: "k", name: "하윤", joined: true },
     { id: "z", name: "민준", joined: false },
   ];
-  assert.deepEqual(lobbyPlayers(players, "m", true).map((p) => p.id), ["h", "m", "a", "k", "z"]);
-  // 내가 방장이면 방장이 곧 나
-  assert.deepEqual(lobbyPlayers(players, "h", true).map((p) => p.id), ["h", "a", "m", "k", "z"]);
-  // 들어오기 전(대기방)에는 이미 들어온 사람만, 서버 순서 그대로
-  assert.deepEqual(lobbyPlayers(players, "z", false).map((p) => p.id), ["h", "a", "m", "k"]);
+  assert.deepEqual(lobbyPlayers(players, "m", true).map((p) => p.id), ["h", "m", "a", "k"]);
+  // 내가 방장이면 방을 열면서 이미 들어가 있어 대기방을 거치지 않으니 부른 가족 전부(입장·대기)를 본다
+  assert.deepEqual(lobbyPlayers(players, "h", true, true).map((p) => p.id), ["h", "a", "m", "k", "z"]);
+  // 들어오기 전(대기방)에는 부른 가족 전부, 서버 순서 그대로(안 들어온 가족이 맨 아래)
+  assert.deepEqual(lobbyPlayers(players, "z", false).map((p) => p.id), ["h", "a", "m", "k", "z"]);
 });
 
 test("다음 차례: 살아서 참여 중인 선수 중 지금 차례 바로 다음 사람", () => {

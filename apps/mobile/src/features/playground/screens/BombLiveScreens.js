@@ -132,7 +132,8 @@ export function LiveBombLobby({ id }) {
   }
   const joined = room.players.filter((p) => p.joined).length;
   const entered = room.my_status !== "none"; // 방에 들어와 있나(들어오기 전이 대기방, 들어온 뒤가 로비)
-  const shown = lobbyPlayers(room.players, myId, entered);
+  const shown = lobbyPlayers(room.players, myId, entered, room.is_host);
+  const invitees = room.players.filter((p) => !p.joined); // 아직 안 들어온 가족(로비 목록에는 없고 아래 초대하기로만 부른다)
   const isClosed = room.phase === "closed";
   let footer;
   if (isClosed) {
@@ -195,7 +196,7 @@ export function LiveBombLobby({ id }) {
         </View>
       )}
       <Text style={styles.section}>
-        {entered ? "선수 대기" : "방에 있는 가족"} <Text style={styles.sectionSub}>({joined}명)</Text>
+        {entered && !room.is_host ? "선수 대기" : "방에 부른 가족"} <Text style={styles.sectionSub}>({entered && !room.is_host ? `${joined}명` : `${joined}/${room.players.length}명 입장`})</Text>
       </Text>
       <ScrollView style={styles.playerList} nestedScrollEnabled showsVerticalScrollIndicator={shown.length > VISIBLE_PLAYERS}>
         {shown.map((p) => (
@@ -210,6 +211,16 @@ export function LiveBombLobby({ id }) {
           />
         ))}
       </ScrollView>
+      {entered && !room.is_host && !isClosed && invitees.length > 0 ? (
+        <Pressable
+          onPress={() => askInvite({ name: invitees.length === 1 ? invitees[0].name : "가족", kind: "bomb" })}
+          accessibilityRole="button"
+          accessibilityLabel={`가족 초대하기. 아직 안 들어온 가족 ${invitees.length}명`}
+          style={styles.inviteMore}
+        >
+          <Text style={styles.inviteMoreText}>+ 가족 초대하기 · 아직 {invitees.length}명이 안 들어왔어요</Text>
+        </Pressable>
+      ) : null}
       {inviteSheet}
       <ConfirmDialog
         visible={askClose}
@@ -595,6 +606,8 @@ const styles = StyleSheet.create({
   sendOff: { backgroundColor: colors.honeySoft },
   sendText: { fontSize: 15, fontFamily: fonts.bold, color: colors.text },
   msgWrap: { gap: 3 },
+  inviteMore: { alignSelf: "center", paddingVertical: 8, paddingHorizontal: 12 },
+  inviteMoreText: { fontSize: 13, fontFamily: fonts.bold, color: "#8A5A2B" },
   roomCard: { padding: 14, gap: 8, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
   roomMine: { borderWidth: 2, borderColor: "#E3CFB0", padding: 13 },
   roomDim: { opacity: 0.55 },
