@@ -13,9 +13,10 @@ from app.features.schedule.agent import handler
 from app.features.schedule.agent.schemas import AgentRequest
 from app.shared.config import settings
 from app.shared.db import SessionLocal
+from app.shared.llm import client as llm
 from app.shared.llm import eval_hook, transport
-from evals.agent_eval.cost import BudgetExceeded, Ledger, Scope, call_cost
-from evals.agent_eval.usage import ledger_guard, meter_llm_calls
+from evals.agent_eval.cost import Ledger, Scope, call_cost
+from evals.agent_eval.usage import RunHalted, meter_llm_calls
 
 MODEL = "claude-haiku-5-5"
 
@@ -24,24 +25,29 @@ def _usage(i=100, o=20):
     return {"input_tokens": i, "output_tokens": o}
 
 
-def _json_payload(data, i=100, o=20):
+def _json_payload(data, i=100, o=20, model=MODEL):
     return {
         "content": [{"type": "text", "text": json.dumps(data)}],
         "usage": _usage(i, o),
-        "model": MODEL,
+        "model": model,
     }
 
 
-def _install(monkeypatch, *payloads):
+def _install(monkeypatch, *payloads, repeat_last=False):
     queue = iter(payloads)
     calls = []
+    last = {}
 
     def fake(body, **kwargs):
         calls.append(body)
-        reply = next(queue)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
+        try:
+            last["v"] = next(queue)
+        except StopIteration:
+            if not repeat_last:
+                raise
+        if isinstance(last["v"], Exception):
+            raise last["v"]
+        return last["v"]
 
     monkeypatch.setattr(transport, "post_messages", fake)
     monkeypatch.setattr(settings, "anthropic_api_key", "test-key")
@@ -99,17 +105,6 @@ def test_tool_loop_calls_are_counted_and_agree_with_the_hook(me, monkeypatch):
     assert len(meter.calls) == rec.llm_calls == 2
 
 
-def test_a_before_hook_that_raises_stops_the_call_before_it_is_made(monkeypatch):
-    calls = _install(monkeypatch, _json_payload({}))
-
-    def stop(body):
-        raise BudgetExceeded(Scope.RUN, D(3), D(2))
-
-    with meter_llm_calls(before=stop) as meter, pytest.raises(BudgetExceeded):
-        transport.post_messages({"model": MODEL, "max_tokens": 10})
-    assert calls == [] and meter.calls == []  # 실제 호출도 기록도 없다
-
-
 def test_a_failed_call_is_recorded_with_zero_tokens_and_the_error_still_propagates(monkeypatch):
     _install(monkeypatch, httpx.ConnectError("끊김"))
     with meter_llm_calls() as meter, pytest.raises(httpx.ConnectError):
@@ -117,34 +112,65 @@ def test_a_failed_call_is_recorded_with_zero_tokens_and_the_error_still_propagat
     assert [(c.tokens_in, c.tokens_out, c.ok) for c in meter.calls] == [(0, 0, False)]
 
 
-def test_counted_calls_go_into_the_cost_ledger_and_unknown_models_are_refused(monkeypatch):
-    _install(monkeypatch, _json_payload({}, 1000, 200), _json_payload({}, 500, 100))
-    with meter_llm_calls() as meter:
-        transport.post_messages({"model": MODEL, "max_tokens": 10})
-        transport.post_messages({"model": MODEL, "max_tokens": 10})
-    ledger = Ledger((Scope.RUN,))
-    meter.record_into(ledger, "c1", 0)
-    assert ledger.total == call_cost(MODEL, 1000, 200) + call_cost(MODEL, 500, 100)
-    assert [u.call_index for u in ledger.usages] == [0, 1]
-    _install(monkeypatch, {**_json_payload({}), "model": "mystery-model"})
-    with meter_llm_calls() as meter:
-        transport.post_messages({"model": "mystery-model", "max_tokens": 10})
-    with pytest.raises(ValueError):
-        meter.record_into(Ledger((Scope.RUN,)), "c1", 0)
+def test_calls_are_added_to_the_ledger_as_they_finish_so_spending_accumulates_within_a_case(
+    monkeypatch,
+):
+    """한 사례의 여러 호출(메인·하위 Agent·일정 분류)이 호출마다 누적되어 상한을 지킨다."""
+    calls = _install(monkeypatch, _json_payload({}, 200_000, 4_000), repeat_last=True)
+    cap = D("0.01")
+    ledger = Ledger((Scope.RUN,), caps={Scope.RUN: cap})
+    one_call = call_cost(MODEL, 200_000, 4_000)
+    body = {"model": MODEL, "max_tokens": 4_000, "messages": [{"role": "user", "content": "안녕"}]}
+    with meter_llm_calls(ledger, "c1", 0) as meter, pytest.raises(RunHalted):
+        for _ in range(10):
+            transport.post_messages(body)
+    assert len(calls) == len(meter.calls) < 10  # 열 번을 다 부르지 못한다
+    assert ledger.total <= cap + one_call  # 넘어도 호출 하나 몫이 최대다
+    assert ledger.total == sum((u.cost for u in ledger.usages), D(0))
 
 
-def test_the_ledger_guard_blocks_calls_that_could_exceed_the_cap(monkeypatch):
+def test_the_guard_stops_a_call_that_could_exceed_the_cap_before_it_is_made(monkeypatch):
     calls = _install(monkeypatch, _json_payload({}))
-    tiny = Ledger((Scope.RUN,), caps={Scope.RUN: D("0.0001")})
-    guard = ledger_guard(tiny)
+    tiny = Ledger((Scope.RUN,), caps={Scope.RUN: D("0.0003")})
     body = {"model": MODEL, "max_tokens": 4000, "messages": [{"role": "user", "content": "안녕"}]}
-    with meter_llm_calls(before=guard), pytest.raises(BudgetExceeded):
+    with meter_llm_calls(tiny) as meter, pytest.raises(RunHalted, match="호출 전에"):
         transport.post_messages(body)
-    assert calls == []
-    small = {**body, "max_tokens": 10}
-    with meter_llm_calls(before=guard) as meter:
-        transport.post_messages(small)  # 상한 안이면 통과한다
+    assert calls == [] and meter.calls == []  # 실제 호출도 기록도 없다
+    with meter_llm_calls(tiny) as meter:
+        transport.post_messages({**body, "max_tokens": 1})  # 상한 안이면 통과한다
     assert len(meter.calls) == 1
+
+
+def test_the_input_estimate_is_conservative_for_korean_text_and_includes_overhead(monkeypatch):
+    korean = "가" * 1000
+    calls = _install(monkeypatch, _json_payload({}))
+    ledger = Ledger((Scope.RUN,))
+    body = {"model": MODEL, "max_tokens": 1, "messages": [{"role": "user", "content": korean}]}
+    with meter_llm_calls(ledger):
+        transport.post_messages(body)
+    from evals.agent_eval.usage import estimate_input_tokens
+
+    assert (
+        estimate_input_tokens(body) >= 2500 and len(calls) == 1
+    )  # 한글 1000자(글자당 1토큰) + 숨은 프롬프트 1500
+
+
+def test_an_unpriced_model_halts_the_run_instead_of_being_swallowed_as_a_fallback(monkeypatch):
+    """앱은 ValueError 를 삼켜 규칙 기반 답으로 넘어가므로, 단가 없는 모델은 삼켜지지 않는 예외로 멈춘다."""
+    _install(monkeypatch, _json_payload({}, model="mystery-model"))
+    body = {"model": "mystery-model", "max_tokens": 10, "messages": []}
+    with meter_llm_calls(Ledger((Scope.RUN,))), pytest.raises(RunHalted):
+        try:
+            transport.post_messages(body)
+        except Exception:  # noqa: BLE001  앱의 넓은 except 처럼 삼키려 해도 통과하지 못한다
+            pytest.fail("RunHalted 가 except Exception 에 걸렸다")
+
+
+def test_run_halted_is_not_swallowed_by_the_client_json_call(me, monkeypatch):
+    _install(monkeypatch, _json_payload({}, 100, 20))
+    tiny = Ledger((Scope.RUN,), caps={Scope.RUN: D("0.00000001")})
+    with meter_llm_calls(tiny), pytest.raises(RunHalted):
+        llm.complete_json("p", {"type": "object"}, max_tokens=900)
 
 
 def test_the_original_function_is_restored_even_after_an_error(monkeypatch):

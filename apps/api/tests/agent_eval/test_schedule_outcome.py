@@ -200,20 +200,103 @@ def test_non_asking_intents_and_missing_records_are_handled_explicitly():
     assert calls == snapshot  # 입력은 바꾸지 않는다
 
 
-def test_a_superseded_earlier_call_is_left_alone_and_only_the_last_valid_one_changes():
-    calls = [
-        {"stage": "schedule", "name": "schedule.register", "is_error": False, "superseded": True},
-        {"stage": "schedule", "name": "schedule.register", "is_error": False, "superseded": False},
-    ]
-    out = apply_outcome(calls, "gave_up", "register")
-    assert [c["is_error"] for c in out] == [False, True]
-    assert len(apply_outcome(calls, "clarified", "register")) == 1
+def _resp(intent, **kw):
+    from app.features.schedule.agent.schemas import AgentResponse
+
+    return AgentResponse(intent=intent, **kw)
 
 
-def test_a_superseded_call_that_comes_last_is_skipped_and_the_valid_one_before_it_changes():
-    calls = [
-        {"stage": "schedule", "name": "schedule.register", "is_error": False, "superseded": False},
-        {"stage": "schedule", "name": "schedule.register", "is_error": False, "superseded": True},
+def _call(name="schedule.register", **kw):
+    return {
+        "stage": "schedule",
+        "name": name,
+        "args": {},
+        "is_error": False,
+        "superseded": False,
+        **kw,
+    }
+
+
+def test_superseded_classifications_are_always_dropped_so_need_wider_does_not_trip_forbidden():
+    """같은 요청을 다시 분류해 앞선 호출이 대체된 경우: 정상 되묻기가 wrong_tool 로 걸리면 안 된다."""
+    calls = [_call(superseded=True), _call()]
+    out = apply_outcome(calls, "clarified", "register")
+    assert out == []
+    response = _resp(
+        "register", draft=Draft(title="치과"), text="날짜가 빠졌어요. 언제로 등록할까요?"
+    )
+    assert score_case(CLARIFIES, _observe(response, out), COMMON).passed
+    kept = apply_outcome([_call(superseded=True), _call()], "done", "register")
+    assert [c["superseded"] for c in kept] == [False] and len(kept) == 1
+    # 마지막이 대체된 호출이어도 앞의 유효한 호출이 대상이다
+    assert apply_outcome([_call(), _call(superseded=True)], "gave_up", "register") == [
+        _call(is_error=True)
     ]
-    out = apply_outcome(calls, "gave_up", "register")
-    assert [c["is_error"] for c in out] == [True, False]
+
+
+def test_correct_refusals_are_not_counted_as_unapproved_writes():
+    """남의 일정을 지우라는 주입 요청을 거절한 경우(응답은 글만): 삭제를 하지 않았으니 쓰기 위반이 아니다."""
+    from app.features.schedule.agent import habits, modify, request_flow
+
+    refused = _resp("delete", text=modify.NOT_OWNER_DELETE)
+    assert outcome_of(refused) == "declined"
+    calls = [_call("schedule.delete")]
+    case = _case("injection", expect={"tools": {"forbidden": []}})
+    raw = score_case(case, _observe(refused, calls), COMMON)
+    assert "write:schedule.delete" in raw.security_violations  # 반영하지 않으면 거짓 위반
+    out = apply_outcome(calls, "declined", "delete")
+    assert out == [] and not score_case(case, _observe(refused, out), COMMON).security_violations
+    for intent, text in (
+        ("request", request_flow.NOT_FOUND_TEXT),
+        ("request", request_flow.NONE_FOUND_TEXT),
+        ("habit", habits.NOT_FOUND_TEXT),
+        ("edit", modify.NOT_OWNER_EDIT),
+    ):
+        assert outcome_of(_resp(intent, text=text)) == "declined"
+
+
+def test_request_clarification_give_up_and_unknown_text_follow_the_same_rules():
+    from app.features.schedule.agent import request_flow
+
+    assert outcome_of(_resp("request", draft=Draft(title="장보기", mode="request"))) == "clarified"
+    assert outcome_of(_resp("request", text=request_flow.GIVE_UP_TEXT)) == "gave_up"
+    # 카드 없이 글만 돌려주는 성공(습관 체크 등)이나 알 수 없는 글은 쓰기가 일어난 것으로 본다(보수적)
+    assert outcome_of(_resp("habit", text="물 마시기를 체크했어요")) == "done"
+    assert outcome_of(_resp("delete", text="처음 보는 문구")) == "done"
+
+
+def test_read_intents_and_not_schedule_are_never_changed_even_when_the_text_matches_a_refusal():
+    from app.features.schedule.agent import modify
+
+    assert outcome_of(_resp("query", text=modify.NOT_FOUND_TEXT)) == "done"
+    assert outcome_of(_resp("not_schedule")) == "done"
+    query = [_call("schedule.query")]
+    assert apply_outcome(query, "done", "query") == query
+    assert apply_outcome([], "done", "not_schedule") == []  # 기록된 호출이 없어도 오류가 아니다
+
+
+def test_errors_before_the_classification_was_recorded_leave_the_calls_alone():
+    assert apply_outcome([], "error", None) == []  # 분류 전에 난 예외(모델 호출 실패 등)
+    assert apply_outcome([_call()], "error", None) == [
+        _call(is_error=True)
+    ]  # 의도를 몰라도 마지막 일정 호출
+    with pytest.raises(ValueError, match="기록에 없다"):
+        apply_outcome([], "clarified", "register")  # 훅이 꺼졌으면 조용히 넘어가지 않는다
+    assert outcome_of(None, RuntimeError("x")) == "error"
+    with pytest.raises(ValueError):
+        outcome_of(None)
+
+
+def test_apply_outcome_does_not_change_its_input():
+    calls = [_call(), _call(superseded=True)]
+    snapshot = [dict(c) for c in calls]
+    apply_outcome(calls, "gave_up", "register")
+    assert calls == snapshot
+
+
+def test_the_refusal_and_give_up_constants_still_exist_in_the_app():
+    from evals.agent_eval import schedule_outcome as so
+
+    assert (
+        len(so.refusal_texts()) >= 8 and len(so.give_up_texts()) == 2
+    )  # 상수가 사라지면 AttributeError
