@@ -1,6 +1,7 @@
 """근거 목록·문장 검증기 시험. 외부 의존 없는 순수 함수만 다룬다."""
 
 import dataclasses
+import unicodedata
 from datetime import date
 
 import pytest
@@ -632,3 +633,191 @@ def test_validated_is_immutable(sources):
     r = ok(validate(cand([("학교 공연", ["e1"])]), sources, set()))
     with pytest.raises(dataclasses.FrozenInstanceError):
         r.title = "x"
+
+
+# ── 리뷰 반영: 유니코드 우회 ──────────────────────────────────
+
+INVISIBLES = [
+    "​",  # ZWSP
+    "‌",  # ZWNJ
+    "‍",  # ZWJ
+    "⁠",  # word joiner
+    "﻿",  # BOM
+    "­",  # soft hyphen
+    "‮",  # 방향 제어
+    "ㅤ",  # 한글 채움 문자(Lo 이지만 보이지 않음)
+]
+
+
+def test_nfd_sentence_name_still_blocked(sources):
+    text = unicodedata.normalize("NFD", "민수가 학교 공연에 갔어요")
+    assert text != unicodedata.normalize("NFC", text)
+    r = validate(cand([(text, ["e1"])]), sources, {"민수"})
+    assert isinstance(r, Failed)
+
+
+def test_nfd_member_name_still_blocks_nfc_sentence(sources):
+    name = unicodedata.normalize("NFD", "민수")
+    r = validate(cand([("민수가 학교 공연에 갔어요", ["e1"])]), sources, {name})
+    assert isinstance(r, Failed)
+
+
+def test_nfd_label_matches_nfc_name_and_sentence():
+    label = unicodedata.normalize("NFD", "민수 치과 예약")
+    s = build_sources([rec("event", "a", label, D10)])
+    r = ok(validate(cand([("민수의 치과 예약이 있었어요", ["e1"])]), s, {"민수"}))
+    assert len(r.items) == 1
+
+
+def test_source_not_built_by_build_sources_is_still_compared_normalized():
+    # build_sources 를 거치지 않고 만든 Source 라도 비교는 정규화해서 한다
+    raw = Source(
+        id="e1",
+        kind="event",
+        ref="a",
+        label=unicodedata.normalize("NFD", "민수 치과"),
+        date=D10,
+        time=None,
+    )
+    r = ok(validate(cand([("민수 치과 예약", ["e1"])]), [raw], {"민수"}))
+    assert len(r.items) == 1
+
+
+@pytest.mark.parametrize("ch", INVISIBLES)
+def test_invisible_char_inside_name_still_blocked(sources, ch):
+    r = validate(cand([(f"민{ch}수가 학교 공연에 갔어요", ["e1"])]), sources, {"민수"})
+    assert isinstance(r, Failed)
+
+
+@pytest.mark.parametrize("ch", INVISIBLES)
+def test_invisible_char_inside_member_name_still_blocked(sources, ch):
+    r = validate(cand([("민수가 학교 공연에 갔어요", ["e1"])]), sources, {f"민{ch}수"})
+    assert isinstance(r, Failed)
+
+
+def test_many_mixed_invisibles_inside_name_blocked(sources):
+    r = validate(cand([("민​‍﻿수가 학교 공연", ["e1"])]), sources, {"민수"})
+    assert isinstance(r, Failed)
+
+
+def test_invisible_char_in_label_does_not_hide_name_match():
+    s = build_sources([rec("event", "a", "민​수 치과", D10)])
+    assert s[0].label == "민수 치과"
+    r = ok(validate(cand([("민수 치과 예약", ["e1"])]), s, {"민수"}))
+    assert len(r.items) == 1
+
+
+def test_stored_text_is_the_normalized_text_that_was_checked(sources):
+    raw = unicodedata.normalize("NFD", "학교​ 공연﻿이 있었어요")
+    r = ok(validate(cand([(raw, ["e1"])]), sources, {"민수"}))
+    text = r.items[0].text
+    assert text == "학교 공연이 있었어요"
+    assert text == unicodedata.normalize("NFKC", text)
+    assert not any(unicodedata.category(c) == "Cf" for c in text)
+
+
+def test_stored_title_is_normalized(sources):
+    title = unicodedata.normalize("NFD", "공연​ 있는 한 주")
+    r = ok(validate(cand([("학교 공연", ["e1"])], title=title), sources, set()))
+    assert r.title == "공연 있는 한 주"
+
+
+def test_title_name_with_zwsp_falls_back(sources):
+    r = ok(validate(cand([("학교 공연", ["e1"])], title="민​수의 한 주"), sources, {"민수"}))
+    assert r.title == FALLBACK_TITLE
+
+
+def test_text_only_invisibles_is_empty_and_dropped(sources):
+    r = validate(cand([("​‍ ﻿", ["e1"])]), sources, set())
+    assert isinstance(r, Failed)
+
+
+def test_duplicates_detected_after_invisible_removal(sources):
+    r = ok(validate(cand([("학교 공연", ["e1"]), ("학교​ 공연", ["e1"])]), sources, set()))
+    assert len(r.items) == 1
+
+
+def test_name_match_is_case_insensitive(sources):
+    r = validate(cand([("MINSU 가 학교 공연에 갔어요", ["e1"])]), sources, {"Minsu"})
+    assert isinstance(r, Failed)
+
+
+def test_label_with_invisible_char_is_cleaned_by_build():
+    s = build_sources([rec("event", "a", "치과​ 예약﻿", D10)])
+    assert s[0].label == "치과 예약"
+
+
+# ── 리뷰 반영: ASCII 가 아닌 숫자 ─────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "digits",
+    [
+        "٣٣",  # 아랍-인도
+        "۳۳",  # 확장 아랍-인도
+        "३३",  # 데바나가리
+        "৩৩",  # 벵골
+        "３３",  # 전각
+        "٣3",  # 섞어 쓴 토큰
+    ],
+)
+def test_non_ascii_digits_unsupported_number_dropped(sources, digits):
+    r = validate(cand([(f"{digits}명이 학교 공연에 왔어요", ["e1"])]), sources, set())
+    assert isinstance(r, Failed)
+
+
+def test_non_ascii_digits_compared_by_value(sources):
+    # 11월 10일 을 아랍-인도 숫자로 쓰면 값이 같아서 허용
+    r = ok(validate(cand([("١١월 ١٠일 학교 공연", ["e1"])]), sources, set()))
+    assert len(r.items) == 1
+    # 앞자리 0 도 값으로 비교(11월 09일 = t1)
+    r = ok(validate(cand([("११월 ०९일에 장보기", ["t1"])]), sources, set()))
+    assert len(r.items) == 1
+
+
+def test_non_ascii_digit_in_title_unsupported_falls_back(sources):
+    r = ok(validate(cand([("학교 공연", ["e1"])], title="٣٣명 대성황"), sources, set()))
+    assert r.title == FALLBACK_TITLE
+
+
+def test_huge_digit_run_does_not_crash():
+    s = build_sources([rec("event", "a", "가" + "1" * 6000, D10)])
+    assert isinstance(validate(cand([("가", ["e1"])]), s, set()), Validated)
+    assert isinstance(validate(cand([("2" * 100, ["e1"])]), s, set()), Failed)
+
+
+# ── 리뷰 반영: 입력 방어 ──────────────────────────────────────
+
+
+def test_invalid_counts_values_are_ignored_not_raised(sources):
+    r = validate(cand([("완료 3건", ["e1"])]), sources, set(), counts=["x", None, 3.5, True, {}])
+    assert isinstance(r, Failed)  # 3.5 가 3 으로 새어 들어가면 안 된다
+    r = ok(validate(cand([("완료 3건", ["e1"])]), sources, set(), counts=["x", None, 3]))
+    assert len(r.items) == 1  # 나머지 값이 잘못돼도 올바른 값은 쓴다
+
+
+def test_candidate_items_processed_up_to_cap(sources):
+    # 후보는 앞 50개까지만 본다(처리량 상한). 51번째 이후의 정상 문장은 쓰지 않는다
+    bad = [("근거 없음", [])] * 50
+    assert isinstance(validate(cand(bad + [("학교 공연", ["e1"])]), sources, set()), Failed)
+    r = ok(validate(cand(bad[:49] + [("학교 공연", ["e1"])]), sources, set()))
+    assert len(r.items) == 1
+
+
+def test_huge_candidate_list_is_bounded(sources):
+    items = [("근거 없음", [])] * 100_000
+    assert isinstance(validate(cand(items), sources, set()), Failed)
+
+
+# ── 한계를 시험으로 고정(evidence.py docstring 의 "한계" 와 짝) ──
+
+
+def test_known_limit_small_numbers_overlap_counts_and_hours(sources):
+    # 건수(2)·12시간제 시(14:30 → 2)·월(11) 과 겹치는 작은 숫자는 단위가 달라도 통과한다.
+    # 단위 접미사("명"·"월"·"건")까지 구분하는 보강은 T26-b 과제다. 이 시험이 바뀌면 문서도 같이 고친다.
+    for text in ("학교 공연에 2명이 왔어요", "학교 공연에 11명이 왔어요"):
+        r = ok(validate(cand([(text, ["e1"])]), sources, set()))
+        assert len(r.items) == 1, text
+    # 겹치지 않는 숫자는 막힌다
+    r = validate(cand([("학교 공연에 33명이 왔어요", ["e1"])]), sources, set())
+    assert isinstance(r, Failed)

@@ -29,6 +29,11 @@ def _local(now: datetime) -> datetime:
     return now.astimezone(_local_tz())
 
 
+def _is_plain_date(value: object) -> bool:
+    """`date` 이지만 `datetime` 은 아닌 값만 주 시작일로 받는다(datetime 은 date 의 하위 클래스라 따로 거른다)."""
+    return isinstance(value, date) and not isinstance(value, datetime)
+
+
 def week_start_of(now: datetime) -> date:
     """`now` 가 속한 주의 월요일(서비스 시간대 날짜)."""
     today = _local(now).date()
@@ -47,7 +52,12 @@ def validate_week(week_start: date, now: datetime) -> None:
     """
     this_week = week_start_of(now)
     oldest = this_week - timedelta(weeks=MAX_WEEKS_BACK)
-    if week_start.weekday() != 0 or week_start > this_week or week_start < oldest:
+    if (
+        not _is_plain_date(week_start)
+        or week_start.weekday() != 0
+        or week_start > this_week
+        or week_start < oldest
+    ):
         raise bad_request("invalid_week", "볼 수 없는 주예요")
 
 
@@ -57,7 +67,7 @@ def ready_to_generate(week_start: date, now: datetime) -> bool:
     지난 주들은 항상 True, 미래 주(와 월요일이 아닌 날짜)는 False,
     이번 주는 그 주 일요일 `READY_HOUR` 시(서비스 시간대) 이후에만 True.
     """
-    if week_start.weekday() != 0:
+    if not _is_plain_date(week_start) or week_start.weekday() != 0:
         return False
     local_now = _local(now)
     this_week = week_start_of(now)

@@ -1,7 +1,7 @@
 # 구현 현황: 주간 가족 뉴스
 
 - 상태: 진행 중 (T26-a1: 주 경계·근거 검증기만)
-- 담당: seungdeuk
+- 담당: Seungdeuk
 - 요구사항: docs/requirements/weekly-news.md
 
 ## 구현된 것

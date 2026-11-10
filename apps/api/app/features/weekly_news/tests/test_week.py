@@ -155,6 +155,17 @@ def test_validate_uses_kst_week_at_boundary():
         validate_week(NEXT_MON, utc(2026, 11, 15, 14, 59))
 
 
+def test_validate_datetime_or_non_date_is_400_not_typeerror():
+    for bad in (datetime(2026, 11, 9), datetime(2026, 11, 9, tzinfo=UTC), "2026-11-09", None):
+        with pytest.raises(ApiError) as e:
+            validate_week(bad, NOW)
+        assert (e.value.status, e.value.code) == (400, "invalid_week")
+
+
+def test_ready_to_generate_datetime_is_false_not_typeerror():
+    assert ready_to_generate(datetime(2026, 11, 2), NOW) is False
+
+
 def test_validate_message_has_no_input_echo():
     with pytest.raises(ApiError) as e:
         validate_week(NEXT_MON, NOW)

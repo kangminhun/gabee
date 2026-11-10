@@ -16,10 +16,17 @@
 제목은 근거를 직접 인용하지 않으므로 "실제로 남은 문장들이 인용한 근거"를 기준으로 3·4 를 적용하고, 실패하면
 `FALLBACK_TITLE` 로 바꾼다. 남은 문장이 0개이면 `Failed` 다.
 
+정규화: 문장·제목·구성원 이름·근거 label 은 모두 같은 형태로 바꿔 비교한다. 보이지 않는 문자(유니코드 Cf 범주:
+ZWSP·ZWJ·BOM·방향 제어 등과 한글 채움 문자)를 지우고 → NFKC(한글 NFD 분해형도 합쳐진다) → 공백 정리 순이며,
+이름은 대소문자도 무시한다. **비교한 정규화 형태를 그대로 저장한다**(검증한 문장과 저장·표시되는 문장이 같다).
+
 한계(단순하고 설명 가능한 규칙을 고른 대가):
-- 숫자는 NFKC 정규화 뒤 `[0-9]+` 토큰의 값만 비교한다. 단위·문맥은 보지 않는다: "11월"의 11 과 "11명"의 11 은 구분하지
-  못하고, 근거의 날짜·시각·제목 숫자와 우연히 같은 숫자는 통과한다. "세 명"·"이틀"처럼 한글로 쓴 수와 요일·"내일"
-  같은 상대 표현, "1,000" 의 쉼표(1 과 000 으로 갈린다)는 검증하지 못한다.
+- 숫자는 모든 문자 체계의 십진 숫자(`\\d`, Nd 범주: 아랍-인도·데바나가리·전각 포함)를 ASCII 값으로 바꾼 토큰의 값만
+  비교한다(앞자리 0 무시). 단위·문맥은 보지 않는다: "11월"의 11 과 "11명"의 11 은 구분하지 못하고, 근거의 날짜·시각·
+  제목 숫자나 건수와 우연히 같은 숫자는 통과한다. 특히 작은 숫자는 건수·12시간제 시와 겹쳐 통과할 수 있다
+  (`11명`·`2명` 같은 단위 접미사 구분은 T26-b 에서 보강할 과제이고, 시험 `test_known_limit_small_numbers_*` 가 이 한계를
+  고정한다). "세 명"·"이틀"처럼 한글로 쓴 수, 한자 숫자(三), 요일·"내일" 같은 상대 표현, "1,000" 의 쉼표(1 과 000 으로
+  갈린다)는 검증하지 못한다.
 - 시각은 "14:30" 의 시·분과 12시간제 시(2시)를 허용한다. 오전/오후가 맞는지는 보지 않는다.
 - 허용 집계는 기본적으로 재료 전체의 종류별 건수와 전체 건수다. 문장이 정말 그 집계를 뜻하는지는 확인하지 못한다.
 - 이름은 부분 문자열 포함으로 비교한다. 이름이 다른 단어 안에 들어 있으면(예: 구성원 "하나" ↔ "하나로마트") 멀쩡한 문장이
@@ -46,7 +53,15 @@ REASON_BAD_SHAPE = "bad_shape"
 REASON_NO_ITEMS = "no_items"
 REASON_NO_VALID_ITEMS = "no_valid_items"
 
-_DIGITS = re.compile(r"[0-9]+")
+# 정규화 전에 이 길이를 넘는 문장·제목은 바로 버린다(보이지 않는 문자로 부풀린 입력의 처리량 상한).
+MAX_RAW = 1000
+# 후보 문장은 앞에서 이만큼만 본다(처리량 상한). 화면에 쓰는 것은 MAX_ITEMS 개다.
+MAX_CANDIDATES = 50
+
+# `\d` 는 모든 문자 체계의 십진 숫자(유니코드 Nd 범주: 아랍-인도·데바나가리·전각 등)를 잡는다.
+_DIGITS = re.compile(r"\d+")
+# Cf(서식 문자) 외에 NFKC 로도 없어지지 않는 한글 채움 문자(보이지 않는 Lo 문자)
+_FILLERS = frozenset("ᅟᅠㅤﾠ")
 
 
 @dataclass(frozen=True)
@@ -90,13 +105,32 @@ class Failed:
     reason: str  # 짧은 고정 코드. 후보 문장·사용자 문장 원문을 담지 않는다
 
 
-def _norm(text: str) -> str:
-    return " ".join(text.split())
+def _strip_invisible(text: str) -> str:
+    return "".join(c for c in text if unicodedata.category(c) != "Cf" and c not in _FILLERS)
+
+
+def _clean(text: str) -> str:
+    """비교하고 저장하는 정규화 형태: 보이지 않는 문자 제거 → NFKC → 공백 정리.
+
+    검증한 문장과 저장·표시하는 문장이 같도록, 비교에 쓴 이 형태를 그대로 저장한다.
+    """
+    text = unicodedata.normalize("NFKC", _strip_invisible(text))
+    return " ".join(_strip_invisible(text).split())
+
+
+def _fold(text: str) -> str:
+    """이름 비교용: `_clean` 에 대소문자 무시를 더한다(저장하지 않는다)."""
+    return _clean(text).casefold()
 
 
 def _numbers(text: str) -> set[str]:
-    """문장 속 숫자 토큰(NFKC 정규화, 앞의 0 제거)."""
-    return {tok.lstrip("0") or "0" for tok in _DIGITS.findall(unicodedata.normalize("NFKC", text))}
+    """문장 속 숫자 토큰: 모든 문자 체계의 십진 숫자(`\\d`, Nd 범주)를 ASCII 값으로 바꾸고 앞의 0 을 뗀다."""
+    return {_value(tok) for tok in _DIGITS.findall(_clean(text))}
+
+
+def _value(token: str) -> str:
+    """숫자 토큰의 값(문자열). int 변환이 아니라서 아주 긴 숫자열도 안전하다."""
+    return "".join(str(unicodedata.digit(c)) for c in token).lstrip("0") or "0"
 
 
 def _source_numbers(src: Source) -> set[str]:
@@ -105,9 +139,9 @@ def _source_numbers(src: Source) -> set[str]:
     nums |= _numbers(src.label)
     if src.time:
         nums |= _numbers(src.time)
-        hour = _DIGITS.search(unicodedata.normalize("NFKC", src.time))
-        if hour and int(hour.group()) <= 23:
-            nums.add(str(int(hour.group()) % 12 or 12))
+        hour = _DIGITS.search(_clean(src.time))
+        if hour and len(hour.group()) <= 2 and int(_value(hour.group())) <= 23:
+            nums.add(str(int(_value(hour.group())) % 12 or 12))
     return nums
 
 
@@ -146,7 +180,7 @@ def build_sources(records: Iterable[SourceRecord]) -> list[Source]:
                 id=f"{_ID_PREFIX[r.kind]}{counters[r.kind]}",
                 kind=r.kind,
                 ref=r.ref,
-                label=_norm(r.title),
+                label=_clean(r.title),
                 date=r.day,
                 time=r.start_time,
             )
@@ -161,7 +195,9 @@ def _supported(text: str, cited: list[Source], names: list[str], counts: set[str
         allowed |= _source_numbers(src)
     if not _numbers(text) <= allowed:
         return False
-    return all(name not in text or any(name in src.label for src in cited) for name in names)
+    folded_text = text.casefold()
+    labels = [_fold(src.label) for src in cited]
+    return all(name not in folded_text or any(name in label for label in labels) for name in names)
 
 
 def _check_item(
@@ -177,7 +213,9 @@ def _check_item(
         return None
     if not all(isinstance(i, str) and i in by_id for i in ids):
         return None
-    text = _norm(text)
+    if len(text) > MAX_RAW:
+        return None
+    text = _clean(text)
     if not text or len(text) > MAX_TEXT:
         return None
     unique_ids = tuple(dict.fromkeys(ids))
@@ -187,9 +225,9 @@ def _check_item(
 
 
 def _check_title(raw: object, used: list[Source], names: list[str], counts: set[str]) -> str:
-    if not isinstance(raw, str):
+    if not isinstance(raw, str) or len(raw) > MAX_RAW:
         return FALLBACK_TITLE
-    title = _norm(raw)
+    title = _clean(raw)
     if not title or len(title) > MAX_TEXT or not _supported(title, used, names, counts):
         return FALLBACK_TITLE
     return title
@@ -214,13 +252,15 @@ def validate(
     """
     if not isinstance(candidate, dict) or not isinstance(candidate.get("items"), list):
         return Failed(REASON_BAD_SHAPE)
-    raw_items = candidate["items"]
-    if not raw_items:
+    if not candidate["items"]:
         return Failed(REASON_NO_ITEMS)
+    raw_items = candidate["items"][:MAX_CANDIDATES]
 
     by_id = {s.id: s for s in sources}
-    names = [n for n in (_norm(n) for n in member_names) if n]
-    allowed_counts = _count_numbers(sources) | {str(int(c)) for c in counts or ()}
+    names = [n for n in (_fold(n) for n in member_names) if n]
+    # 정수가 아닌 값(문자열·None·실수·bool 등)은 조용히 무시한다
+    extra = {str(c) for c in counts or () if isinstance(c, int) and not isinstance(c, bool)}
+    allowed_counts = _count_numbers(sources) | extra
 
     kept: list[ValidatedItem] = []
     seen_texts: set[str] = set()
