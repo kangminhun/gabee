@@ -193,7 +193,8 @@ def test_leaving_the_family_twice_is_not_a_server_error(client, trio):
     _direct(client, b, _uid(client, c))
     assert _leave_family(client, b).status_code == 204
     again = _leave_family(client, b)
-    assert again.status_code < 500, again.text
+    # 순차 호출은 활성 가족이 이미 비어 400 no_group (동시 호출이 멤버십 행에서 기다리면 403 not_member)
+    assert again.status_code == 400 and again.json()["code"] == "no_group", again.text
 
 
 def test_rejoining_the_family_does_not_bring_the_old_direct_room_back(client, trio):

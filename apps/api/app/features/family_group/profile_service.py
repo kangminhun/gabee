@@ -116,6 +116,10 @@ def leave_group(db: Session, user: User, group_id: str) -> None:
             db.rollback()
             if attempt == 1:
                 raise
+        except Exception:
+            # 훅·삭제 중 다른 예외(교착 등): 가족 나가기도 함께 취소한다(세션 종료에만 맡기지 않는다)
+            db.rollback()
+            raise
 
 
 def _leave_as_last_member(db: Session, user: User, group_id: str) -> None:
