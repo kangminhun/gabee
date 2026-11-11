@@ -1,4 +1,4 @@
-"""예약 푸시(2026-11-11 규칙): 약속·할 일 모두 **시간이 있으면 시작 30분 전**, **시간이 없으면(종일 포함) 전날 저녁 6시에 한 번**.
+"""예약 푸시(2026-11-11 규칙): 약속·할 일 모두 **시간이 있으면 시작 30분 전**, **시간이 없으면(종일 포함) 전날 저녁 9시에 한 번**.
 서버가 주기적으로 알릴 항목을 직접 찾아 보내므로 일정을 고치거나 지워도 따로 고칠 예약이 없고, 같은 푸시는 보냈음 기록(고유 키)으로
 한 번만 간다. 문구는 고정이라 내용을 싣지 않는다."""
 
@@ -215,11 +215,11 @@ def test_shared_copies_each_push_to_their_own_owner(client, home, sent):
     assert _tokens(sent()) == ["ExponentPushToken[a]", "ExponentPushToken[b]"]
 
 
-# ── 2026-11-11 규칙: 시간 있으면 30분 전, 없으면 전날 저녁 6시 한 번(약속·할 일 공통) ──
+# ── 2026-11-11 규칙: 시간 있으면 30분 전, 없으면 전날 저녁 9시 한 번(약속·할 일 공통) ──
 
 SOON_TODO_TITLE = "30분 뒤에 챙길 할 일이 있어요"
 EVENING_TITLE = "내일 챙길 일정이 있어요"
-EVE = datetime(2026, 11, 10, 18, 0, tzinfo=KST)  # 화요일 저녁 6시 → 내일(수요일) 항목을 알린다
+EVE = datetime(2026, 11, 10, 21, 0, tzinfo=KST)  # 화요일 저녁 9시 → 내일(수요일) 항목을 알린다
 TOMORROW = datetime(2026, 11, 11, 0, 0, tzinfo=KST)
 
 
@@ -278,7 +278,7 @@ def test_untimed_item_pushes_once_the_evening_before_for_both_kinds(
 ):
     a, _, group = home
     _notimed(_me(client, a), group["id"], TOMORROW, kind=kind, all_day=all_day, title="비밀 항목")
-    assert _run(EVE - timedelta(minutes=1)) == 0  # 저녁 6시 전에는 보내지 않는다
+    assert _run(EVE - timedelta(minutes=1)) == 0  # 저녁 9시 전에는 보내지 않는다
     assert _run(EVE) == 1
     [msg] = sent()
     assert msg["to"] == "ExponentPushToken[a]"  # 항목 줄의 주인만
@@ -317,7 +317,7 @@ def test_timed_items_are_not_pushed_in_the_evening(client, home, sent):
 
 
 def test_untimed_item_created_after_the_evening_is_not_pushed_right_away(client, home, sent):
-    """저녁 7시에 "내일 할 일"을 만든 사람에게 곧바로 "내일 챙길 일정"이 가면 소음이다."""
+    """밤 10시에 "내일 할 일"을 만든 사람에게 곧바로 "내일 챙길 일정"이 가면 소음이다."""
     a, _, group = home
     _notimed(_me(client, a), group["id"], TOMORROW, kind=2, created_at=EVE + timedelta(hours=1))
     assert _run(EVE + timedelta(hours=2)) == 0 and sent() == []
@@ -347,17 +347,17 @@ def test_several_untimed_items_push_once_per_person_and_shared_copies_each_push(
 
 
 def test_quiet_hours_do_not_use_up_the_evening_push_so_it_goes_out_later(client, home, sent):
-    """방해금지(17:00~18:30)에 걸려 걸러진 저녁 알림은 기록을 남기지 않아, 끝난 뒤 다음 확인에서 간다."""
+    """방해금지(20:00~21:30)에 걸려 걸러진 저녁 알림은 기록을 남기지 않아, 끝난 뒤 다음 확인에서 간다."""
     a, _, group = home
     r = client.put(
         "/notifications/push-settings",
-        json={"quiet_start": "17:00:00", "quiet_end": "18:30:00"},
+        json={"quiet_start": "20:00:00", "quiet_end": "21:30:00"},
         headers=a,
     )
     assert r.status_code == 200, r.text
     _notimed(_me(client, a), group["id"], TOMORROW, kind=2)
     assert _run(EVE) == 0 and sent() == []  # 방해금지 중: 보내지도 기록하지도 않는다
-    assert _run(EVE + timedelta(minutes=40)) == 1  # 18:40, 방해금지가 끝났다
+    assert _run(EVE + timedelta(minutes=40)) == 1  # 21:40, 방해금지가 끝났다
     assert len(sent()) == 1
 
 
@@ -373,7 +373,7 @@ def test_an_untimed_item_is_not_pushed_as_30_minutes_before_the_night_before(cli
     """종일 일정은 00:00~23:59 로 저장돼서 시작 시각만 보면 전날 23:30 에 "30분 안에 시작" 푸시가 갈 수 있다. 가는 것은 저녁 알림 한 번뿐이다."""
     a, _, group = home
     _notimed(_me(client, a), group["id"], TOMORROW, kind=1)
-    assert _run(EVE) == 1  # 저녁 6시 알림
+    assert _run(EVE) == 1  # 저녁 9시 알림
     assert _run(TOMORROW - timedelta(minutes=30)) == 0  # 23:30 에는 다시 보내지 않는다
     [msg] = sent()
     assert msg["title"] == EVENING_TITLE
