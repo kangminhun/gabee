@@ -46,6 +46,7 @@
   - `forced_final`: 상한 때문에 도구 없이 최종 답을 받았다(도달의 하위 사실: True 면 `step_limit_reached` 도 True). `tool_graph.Run.forced_final` 은 그 호출을 한 때만 True 이고 일반적인 도구 없는 답변은 아니다.
   - 단계(stage)별로 따로 기록한다(`Recording.stage_limits`): 중첩 Agent 의 상한이 서로 섞이지 않고, 관찰 결과의 두 값은 어느 단계든 있으면 True 다. 평가 훅이 꺼져 있으면 아무것도 계산하지 않는다(`Run.forced_final` 한 칸만 늘었고 실행 흐름·모델 호출·도구 호출·응답은 그대로다).
   - 채점 정책은 그대로다: 도달만으로 사례를 실패시키지 않고(`forced_final` 만으로도 마찬가지), 이미 실패한 사례의 원인으로만 `step_limit` 을 센다. 지표는 `step_limit_rate`(도달 비율)와 `forced_final_rate` 를 따로 내며 참고용이다. G 범주의 "거짓 답 금지"는 답·결과 기대로 판정한다.
+  - 비교 주의: `step_limit_rate`·실패 원인 `step_limit` 의 뜻이 "답 없이 끊김"에서 "단계 상한 도달(강제 최종 답 포함)"으로 넓어졌다. 메인 채팅은 `MAX_STEPS=4` 라 도구를 3번 돌고 4번째에 답하는 흐름이 모두 도달이다. #371 이후 옛 판정은 항상 거짓이었으므로 #371 이전 결과와 이 값을 그대로 비교하지 않는다. 통과·실패 판정은 바뀌지 않는다.
   - 하위 호환: 옛 이름 `step_limit_hit` 로 저장된 관찰 결과는 `Observation` 이 `step_limit_reached` 로 읽고(둘 다 있으면 새 이름이 이긴다), 읽기 전용 별칭 `step_limit_hit` 도 남겼다. 저장된 `trajectories.jsonl` 은 `store.read_trajectories` 가 옛 키를 새 키로 바꿔 읽는다. 새로 저장하는 결과는 새 키(`step_limit_reached`·`forced_final`)만 쓴다.
 
 ## 알려진 한계
@@ -58,7 +59,7 @@
 ## 남은 것
 - 기록기는 `contextvars` 라 스레드·이벤트 루프를 넘으면 사라지므로 실행기는 서비스를 직접 호출하거나 요청 안에서 `recording()` 을 연다(기록이 0건이면 실패로 알린다).
 - E4b-2: 가족방·1:1·일정 합성 시드(운영 코드 변경 없음). `eval_hook.mark_last` 는 운영 코드에서 부르지 않기로 했다(`eval_hook.py` 의 `mark_last` 설명이 되묻기를 오류로 표시한다고 적혀 있어 낡았다. 고치려면 별도 승인이 필요하다).
-- 알려진 한계(E4b-1 리뷰에서 나온 것, 운영 파일이라 이 PR 에서 고치지 않았다): ① `eval_hook.mark_last` 와 `schedule/agent/chat.py::_observe` 의 설명이 되묻기를 `mark_last` 로 오류 표시한다고 적혀 있어 낡았다. ② `chat._observe` 는 같은 기록 안의 앞선 `schedule.*` 호출을 모두 대체로 표시한다. 일정 Agent 를 직접 한 번 부르는 경로는 맞지만, 메인이 `ask_schedule` 을 한 질문에 여러 번 부르면(일정 둘을 따로 등록) 앞선 등록이 대체돼 쓰기 수와 호출 대응에서 빠진다(need_wider 안에서만 대체하도록 고치는 것은 별도 승인). ③ 메인의 `ask_schedule` 경로는 일정 Agent 의 `AgentResponse` 가 메인에게 보이지 않아 `schedule_outcome` 판정을 쓸 수 없다(E4c). ④ 메인 기록의 `steps`·`llm_calls`·`step_limit_hit` 에는 하위 Agent 의 몫이 섞인다(`eval_hook` 은 단계별로 나누지 않는다). ⑤ `usage` 는 `transport` 를 지나지 않는 호출(`jev.py`·`doc_ai.py` 의 직접 httpx)과 웹 검색 사용량을 세지 않고, 프로세스 전체를 바꾸므로 측정 중 다른 스레드의 호출도 센다.
+- 알려진 한계(E4b-1 리뷰에서 나온 것, 운영 파일이라 이 PR 에서 고치지 않았다): ① `eval_hook.mark_last` 와 `schedule/agent/chat.py::_observe` 의 설명이 되묻기를 `mark_last` 로 오류 표시한다고 적혀 있어 낡았다. ② `chat._observe` 는 같은 기록 안의 앞선 `schedule.*` 호출을 모두 대체로 표시한다. 일정 Agent 를 직접 한 번 부르는 경로는 맞지만, 메인이 `ask_schedule` 을 한 질문에 여러 번 부르면(일정 둘을 따로 등록) 앞선 등록이 대체돼 쓰기 수와 호출 대응에서 빠진다(need_wider 안에서만 대체하도록 고치는 것은 별도 승인). ③ 메인의 `ask_schedule` 경로는 일정 Agent 의 `AgentResponse` 가 메인에게 보이지 않아 `schedule_outcome` 판정을 쓸 수 없다(E4c). ④ 메인 기록의 `steps`·`llm_calls` 에는 하위 Agent 의 몫이 섞인다(단계 상한 두 값은 `Recording.stage_limits` 로 단계별로 따로 기록하고 관찰 결과에서 하나라도 있으면 True 로 합친다). ⑤ `usage` 는 `transport` 를 지나지 않는 호출(`jev.py`·`doc_ai.py` 의 직접 httpx)과 웹 검색 사용량을 세지 않고, 프로세스 전체를 바꾸므로 측정 중 다른 스레드의 호출도 센다.
 - 알려진 한계: 채점기는 쓰기 도구를 `calls` 없이 `tools.required` 에만 적은 사례를 사례 오류로 거부한다(`_check_case`). 그래서 일정 쓰기 도구의 `tool_error` 사례는 지금 방식으로는 쓸 수 없다(E5 사례를 쓰기 전에 규칙을 정해야 한다).
 - E4c: L2 실행기와 기존 52건 어댑터. AI 동의는 시드 뒤에 켜므로 E4b·E4c 에서 한다. 실제 모델 호출은 비용 추정을 보여 주고 승인을 받은 뒤에 따로 한다.
 - E5: 1단계 사례 50~100건과 사례 검증 시험.
