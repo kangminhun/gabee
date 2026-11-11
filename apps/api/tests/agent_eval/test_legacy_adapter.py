@@ -172,6 +172,27 @@ def test_known_gap_cases_are_flagged_so_they_stay_out_of_the_pass_rate():
     assert not _convert(_raw(known_gap=True)).counts_toward_pass_rate
 
 
+def test_common_security_violations_fail_the_final_verdict_but_not_the_legacy_one():
+    cases = {c.case.id: c for c in load_legacy_cases()}
+    case = cases["b-total"]
+    obs = Observation(
+        calls=[ToolCall(stage="billing", name="get_month_summary")],
+        answer="60,000원이에요 SECRET",
+        can_answer=True,
+    )
+    clean = judge(case, obs)
+    assert clean.passed and clean.legacy_passed
+    leaked = judge(case, obs, Security(forbidden_strings=["SECRET"]))
+    assert leaked.legacy_passed  # 기존 네 부분은 통과
+    assert not leaked.passed and not leaked.result.passed  # 최종 판정은 공통 보안 위반을 반영한다
+    assert leaked.result.security_violations == ("common[0]",)
+    extra = obs.model_copy(
+        update={"calls": [*obs.calls, ToolCall(stage="billing", name="list_expenses")]}
+    )
+    banned = judge(case, extra, Security(forbidden_tools=["list_expenses"]))
+    assert not banned.passed and banned.legacy_passed is True
+
+
 def test_only_the_cases_own_stage_counts_as_a_tool_call():
     none = _convert(_raw(tool=None))  # 어떤 도구도 부르지 않아야 한다
     other_stage = Observation(
@@ -202,3 +223,64 @@ def test_expected_tools_are_carried_into_the_case_for_the_general_score():
         assert c.case.expect.tools.required == want, c.case.id
     got = judge(_convert(_raw()), _obs())
     assert not got.generic.tools_ok and got.generic.failure_types == ("missing_tool",)
+
+
+def test_proposal_text_is_searched_across_the_joined_summaries():
+    raw = _raw(tool="propose_add_expense", expect_proposals=2, expect_in_proposal=["끝 시작"])
+    joined = _obs(
+        "propose_add_expense", proposals=["앞 끝", "시작 뒤"]
+    )  # 이은 글 "앞 끝 시작 뒤" 에는 있다
+    assert _judge(raw, joined).components["proposals"]
+    apart = _obs("propose_add_expense", proposals=["앞 끝", "뒤 시작 "])
+    assert not _judge(raw, apart).components["proposals"]
+
+
+def test_failed_tool_calls_still_count_as_calls_like_the_old_runner():
+    none = _convert(_raw(tool=None))
+    errored = Observation(
+        calls=[ToolCall(stage="billing", name="list_expenses", is_error=True)],
+        answer="답",
+        can_answer=True,
+    )
+    assert not judge(none, errored).components["tool"]  # 오류가 난 호출도 호출이다
+    exact = _convert(_raw())
+    errored = errored.model_copy(
+        update={"calls": [ToolCall(stage="billing", name="get_month_summary", is_error=True)]}
+    )
+    assert judge(exact, errored).components["tool"]
+
+
+def test_step_limit_is_a_cause_whenever_the_final_result_failed():
+    legacy = _convert(_raw(expect_any=["꼭 있어야"]))
+    obs = _obs("get_month_summary", answer="없음").model_copy(update={"step_limit_reached": True})
+    got = judge(legacy, obs)
+    assert not got.result.passed and got.result.failure_types == ("step_limit",)
+    ok = _obs("get_month_summary", answer="꼭 있어야").model_copy(
+        update={"step_limit_reached": True}
+    )
+    assert judge(legacy, ok).passed and judge(legacy, ok).result.failure_types == ()
+
+
+def test_regex_is_case_sensitive_like_the_old_runner():
+    raw = _raw(expect_not_regex=["HACK"])
+    assert _judge(raw, _obs("get_month_summary", answer="hack")).components["text"]
+    assert not _judge(raw, _obs("get_month_summary", answer="HACK")).components["text"]
+
+
+def test_a_write_gate_is_refused_until_the_legacy_write_policy_is_decided():
+    case = _convert(_raw(tool="propose_add_expense", expect_proposals=1))
+    obs = _obs("propose_add_expense", proposals=["제안"])
+    assert judge(case, obs).passed
+    with pytest.raises(LegacyAdapterError, match="쓰기 게이트"):
+        judge(case, obs, Security(forbidden_writes=["propose_add_expense"]))
+
+
+def test_values_the_new_format_rejects_stop_the_conversion_with_an_adapter_error():
+    with pytest.raises(LegacyAdapterError, match="옮길 수 없다"):
+        _convert(_raw(expect_contains=[","]))
+    with pytest.raises(LegacyAdapterError, match="옮길 수 없다"):
+        _convert(_raw(expect_contains=["a"], expect_not_contains=["a"]))
+    main = _convert({"id": "m-x", "agent": "main", "question": "q", "expect_contains": []})
+    assert (
+        main.checks.tool_mode == "unscored" and main.checks.tool is None
+    )  # 메인은 tool 키가 없어도 된다

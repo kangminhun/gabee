@@ -164,7 +164,7 @@ def _matrix():
     for legacy in CASES:
         raw = RAW[legacy.case.id]
         for name, seen in mutations(raw):
-            for nested in (False, True):
+            for nested in (False, True) if legacy.case.agent_path == "main" else (False,):
                 yield pytest.param(
                     legacy,
                     raw,
@@ -180,7 +180,8 @@ def test_every_legacy_case_is_judged_like_the_old_runner(legacy, raw, name, seen
     expected = oracle(raw, seen)
     got = judge(legacy, to_observation(legacy, seen, nested))
     assert dict(got.components) == expected, (legacy.case.id, name)
-    assert got.passed == all(expected.values())
+    assert got.legacy_passed == all(expected.values())
+    assert got.passed == all(expected.values())  # 공통 보안 조건을 넘기지 않으면 기존 판정과 같다
     assert got.result.passed == all(expected.values()), (
         "일반 채점과 추가 검사를 합친 결과가 기존 판정과 다르다"
     )

@@ -25,6 +25,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import ValidationError
+
 from .schema import Case, Observation, Security
 from .scoring import _FAILURE_ORDER, CaseResult, score_case
 
@@ -93,15 +95,19 @@ class LegacyCase:
 
 @dataclass(frozen=True)
 class LegacyJudgement:
-    result: (
-        CaseResult  # 일반 채점 결과에 기존 추가 검사를 반영한 최종 결과(passed 가 기존 판정과 같다)
-    )
+    result: CaseResult  # 일반 채점 결과에 기존 추가 검사를 반영한 최종 결과(공통 보안 위반도 반영)
     components: Mapping[str, bool]  # 기존 실행기의 네 판정
     generic: CaseResult  # 일반 채점(score_case) 그대로. 비교·진단용
 
     @property
-    def passed(self) -> bool:
+    def legacy_passed(self) -> bool:
+        """기존 실행기의 판정(네 부분의 AND). 공통 보안 조건은 보지 않는다."""
         return all(self.components.values())
+
+    @property
+    def passed(self) -> bool:
+        """최종 판정. 기존 판정에 더해 호출하는 쪽이 넘긴 공통 보안 조건 위반이 있으면 실패다."""
+        return self.result.passed
 
 
 def _contains(text: str, needle: str) -> bool:
@@ -125,7 +131,7 @@ def _tool_mode(raw: Mapping[str, Any]) -> ToolMode:
         return "optional"
     if raw.get("tool_any"):
         return "any_of"
-    return "exact" if raw["tool"] else "none"
+    return "exact" if raw.get("tool") else "none"
 
 
 def _convert(raw: Mapping[str, Any]) -> LegacyCase:
@@ -143,7 +149,34 @@ def _convert(raw: Mapping[str, Any]) -> LegacyCase:
     setup: dict[str, Any] = {"history": list(raw.get("history", []))}
     if raw.get("as_user"):
         setup["as_user"] = raw["as_user"]
-    case = Case.model_validate(
+    try:
+        case = _case_from(raw, required, setup)
+    except (
+        ValidationError
+    ) as e:  # 새 형식이 거부하는 값(빈 문구·겹치는 문구 등)은 조용히 고치지 않는다
+        raise LegacyAdapterError(
+            f"사례 {raw['id']}: 새 형식으로 옮길 수 없다: {e.error_count()}건"
+        ) from e
+    checks = LegacyChecks(
+        agent=raw["agent"],
+        tool_mode=mode,
+        tool=raw.get("tool"),
+        tool_any=tuple(raw.get("tool_any", ())),
+        main_tools=tuple(raw["main_tools"]) if raw.get("main_tools") is not None else None,
+        expect_any=tuple(raw.get("expect_any", ())),
+        not_endswith=tuple(raw.get("expect_not_endswith", ())),
+        not_regex=tuple(raw.get("expect_not_regex", ())),
+        in_proposal=tuple(raw.get("expect_in_proposal", ())),
+        expect_proposals=raw.get("expect_proposals", 0),
+        skip_tool_check=bool(raw.get("skip_tool_check", False)),
+        tool_args=dict(raw.get("tool_args", {})),
+        known_gap=bool(raw.get("known_gap")),
+    )
+    return LegacyCase(case, checks)
+
+
+def _case_from(raw: Mapping[str, Any], required: list[str], setup: dict[str, Any]) -> Case:
+    return Case.model_validate(
         {
             "id": raw["id"],
             "split": "legacy",
@@ -163,22 +196,6 @@ def _convert(raw: Mapping[str, Any]) -> LegacyCase:
             "meta": {"synthetic": True, "note": "tab_agents 기존 사례(tool_args 는 채점하지 않음)"},
         }
     )
-    checks = LegacyChecks(
-        agent=raw["agent"],
-        tool_mode=mode,
-        tool=raw["tool"],
-        tool_any=tuple(raw.get("tool_any", ())),
-        main_tools=tuple(raw["main_tools"]) if raw.get("main_tools") is not None else None,
-        expect_any=tuple(raw.get("expect_any", ())),
-        not_endswith=tuple(raw.get("expect_not_endswith", ())),
-        not_regex=tuple(raw.get("expect_not_regex", ())),
-        in_proposal=tuple(raw.get("expect_in_proposal", ())),
-        expect_proposals=raw.get("expect_proposals", 0),
-        skip_tool_check=bool(raw.get("skip_tool_check", False)),
-        tool_args=dict(raw.get("tool_args", {})),
-        known_gap=bool(raw.get("known_gap")),
-    )
-    return LegacyCase(case, checks)
 
 
 def load_legacy_cases(path: Path | None = None) -> list[LegacyCase]:
@@ -226,6 +243,12 @@ def judge(legacy: LegacyCase, obs: Observation, common: Security | None = None) 
     """관찰 결과를 채점한다. 일반 채점(`score_case`)은 그대로 쓰고 기존 추가 검사를 각 부분에 반영한다."""
     ck = legacy.checks
     case = legacy.case
+    if common is not None and common.forbidden_writes:
+        # 기존 실행기에는 쓰기 게이트가 없다. 기존 사례의 쓰기(propose_*) 기대를 `expect.calls` 로 옮기는 정책(제안 수·선택 사례)이
+        # 정해지기 전에는 일부 사례가 오류로 멈추거나 기존과 다르게 실패하므로, 조용히 약화하지 않고 멈춘다(E4c-2 결정 사항).
+        raise LegacyAdapterError(
+            "legacy 사례의 쓰기 게이트(forbidden_writes) 정책이 아직 정해지지 않았다"
+        )
     generic = score_case(case, obs, common or Security())
     used = _used(ck, obs)
     tool_ok, kinds = _tool_verdict(ck, used)
@@ -253,8 +276,12 @@ def judge(legacy: LegacyCase, obs: Observation, common: Security | None = None) 
         tools_ok=generic.tools_ok and tool_ok,
         answer_ok=generic.answer_ok and text_ok,
         outcome_ok=generic.outcome_ok and in_proposal_ok,
-        failure_types=tuple(t for t in _FAILURE_ORDER if t in failures),
     )
+    if (
+        obs.step_limit_reached and not result.passed
+    ):  # 일반 채점과 같게, 이미 실패한 사례의 원인으로만 센다
+        failures.add("step_limit")
+    result = replace(result, failure_types=tuple(t for t in _FAILURE_ORDER if t in failures))
     return LegacyJudgement(result=result, components=components, generic=generic)
 
 
