@@ -30,7 +30,10 @@ ZWSP·ZWJ·BOM·방향 제어 등과 한글 채움 문자)를 지우고 → NFKC
   갈린다)는 검증하지 못한다.
 - 시각은 "14:30" 의 시·분과 12시간제 시(2시)를 허용한다. 오전/오후가 맞는지는 보지 않는다.
 - 허용 집계는 기본적으로 재료 전체의 종류별 건수와 전체 건수다. 문장이 정말 그 집계를 뜻하는지는 확인하지 못한다.
-- 이름은 보이지 않는 문자와 결합 문자(Mn·Me)를 지운 뒤 부분 문자열 포함으로 비교한다. 이름이 다른 단어 안에 들어 있으면(예: 구성원 "하나" ↔ "하나로마트") 멀쩡한 문장이
+- 단위 접미사 목록(명·개·번·원·건) 밖의 표현(존칭 `11분`, 나이·횟수 `11살`·`11회`, `11만원`·`11천원`)은 검증하지 못한다. 숫자와 단위 사이에
+  공백이 둘 이상이거나 기호가 끼면 단위로 보지 않는다. `11번 버스` 처럼 번호도 단위로 보아 버린다(안전한 쪽의 오탐).
+- 이름은 보이지 않는 문자와 결합 문자(Mn·Me)를 지운 뒤 부분 문자열 포함으로 비교한다. 이름 사이에 공백처럼 보이는 문자(점자 공백
+  U+2800 등)나 보이는 결합 부호(Mc)를 끼우는 우회는 막지 못한다. 이름이 다른 단어 안에 들어 있으면(예: 구성원 "하나" ↔ "하나로마트") 멀쩡한 문장이
   버려질 수 있고(오탐), 별명·호칭·성 없이 부르는 이름, 구성원 목록에 없는 외부 사람 이름은 막지 못한다.
 - 문장이 근거의 내용을 정말 말하는지(의미)는 검증하지 않는다. 존재하는 근거를 인용한 거짓 문장은 통과할 수 있다.
   의미 일치는 평가(Faithfulness)에서 따로 본다.
@@ -65,9 +68,19 @@ MAX_CANDIDATES = 50
 # `\d` 는 모든 문자 체계의 십진 숫자(유니코드 Nd 범주: 아랍-인도·데바나가리·전각 등)를 잡는다.
 _DIGITS = re.compile(r"\d+")
 # 건수·금액을 뜻하는 단위 접미사가 바로 붙은 숫자(공백 허용). 이런 숫자는 날짜·시각이 아니라 건수나 제목에서 와야 한다.
-_COUNT_UNIT = re.compile(r"(\d+)\s*[명개번원건]")
+# 단위 뒤에는 끝·한글 아닌 문자·조사(이가을를은는의과와에도만씩으로라나)만 올 수 있다: "원격"·"명동"·"건강"·"개학"·"번개" 같은
+# 단어의 첫 글자와 "번째"는 단위가 아니다. 숫자와 단위 사이는 공백 하나(NBSP 포함)까지만 허용한다.
+_COUNT_UNIT = re.compile(
+    r"(\d+)[ \u00a0]?(?:명|개|번(?!째)|원|건)(?=$|[^가-힣]|[이가을를은는의과와에도만씩으로라나])"
+)
 # Cf(서식 문자) 외에 NFKC 로도 없어지지 않는 한글 채움 문자(보이지 않는 Lo 문자)
 _FILLERS = frozenset("ᅟᅠㅤﾠ")
+# 화면에 보이지 않는 결합 문자(Mn, Default_Ignorable_Code_Point): CGJ·몽골 자유 변이 선택자·변이 선택자(이체자 포함)
+_INVISIBLE_MARKS = frozenset(
+    ["\u034f", "\u180b", "\u180c", "\u180d", "\u180f"]
+    + [chr(c) for c in range(0xFE00, 0xFE10)]
+    + [chr(c) for c in range(0xE0100, 0xE01F0)]
+)
 
 
 @dataclass(frozen=True)
@@ -101,7 +114,11 @@ class Failed:
 
 
 def _strip_invisible(text: str) -> str:
-    return "".join(c for c in text if unicodedata.category(c) != "Cf" and c not in _FILLERS)
+    return "".join(
+        c
+        for c in text
+        if unicodedata.category(c) != "Cf" and c not in _FILLERS and c not in _INVISIBLE_MARKS
+    )
 
 
 def _clean(text: str) -> str:
@@ -118,13 +135,17 @@ def _fold(text: str) -> str:
 
     이름 글자 사이에 결합 악센트 같은 것을 끼워 같은 이름을 다른 문자열로 보이게 하는 우회를 막는다.
     """
-    folded = _clean(text).casefold()
-    return "".join(c for c in folded if unicodedata.category(c) not in ("Mn", "Me"))
+    return _no_marks(_clean(text).casefold())
+
+
+def _no_marks(text: str) -> str:
+    """결합 문자(Mn·Me)를 지운 사본. 숫자·이름 비교에만 쓰고 저장하지 않는다."""
+    return "".join(c for c in text if unicodedata.category(c) not in ("Mn", "Me"))
 
 
 def _numbers(text: str) -> set[str]:
     """문장 속 숫자 토큰: 모든 문자 체계의 십진 숫자(`\\d`, Nd 범주)를 ASCII 값으로 바꾸고 앞의 0 을 뗀다."""
-    return {_value(tok) for tok in _DIGITS.findall(_clean(text))}
+    return {_value(tok) for tok in _DIGITS.findall(_no_marks(_clean(text)))}
 
 
 def _value(token: str) -> str:
@@ -197,7 +218,7 @@ def _supported(text: str, cited: list[Source], names: list[str], counts: set[str
     if not _numbers(text) <= allowed:
         return False
     # 단위(명·개·번·원·건)가 붙은 숫자는 날짜·시각과 겹쳐서는 안 되고 건수나 인용 근거의 제목에서 와야 한다
-    unit_numbers = {_value(tok) for tok in _COUNT_UNIT.findall(_clean(text))}
+    unit_numbers = {_value(tok) for tok in _COUNT_UNIT.findall(_no_marks(_clean(text)))}
     if not unit_numbers <= (set(counts) | label_numbers):
         return False
     folded_text = _fold(text)

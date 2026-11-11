@@ -870,3 +870,77 @@ def test_name_with_marks_is_still_allowed_when_the_cited_label_has_it():
     src = build_sources([rec("event", "x", "김철수 생일", D10, None)])
     r = validate(cand([("김\u0301철수 생일이에요", ["e1"])]), src, {"김철수"})
     assert isinstance(r, Validated)
+
+
+# ── 리뷰 반영: 보이지 않는 결합 문자로 숫자를 쪼개는 우회, 단위 접미사 오탐 ─────────────
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "학교 공연에 1\ufe0f1명이 왔어요",  # 이체자 선택자(Mn)가 11 을 쪼갠다
+        "학교 공연에 2\u034f5명이 왔어요",  # 결합 그래핌 연결자(CGJ)
+        "학교 공연에 1\u180b1명이 왔어요",  # 몽골 자유 변이 선택자
+        "학교 공연에 11\u0301명이 왔어요",  # 보이는 결합 악센트
+        "학교 공연 2\u034f5일에 가요",  # 단위 없는 숫자 규칙도 같다
+    ],
+)
+def test_invisible_combining_marks_cannot_split_numbers(sources, text):
+    assert isinstance(validate(cand([(text, ["e1"])]), sources, set()), Failed), text
+
+
+def test_invisible_marks_in_the_title_do_not_hide_numbers():
+    src = build_sources([rec("event", "x", "학교 공연", D10, "14:30")])
+    r = ok(
+        validate(
+            cand([("학교 공연이 있어요", ["e1"])], title="11\u034f명 모인 학교 공연"), src, set()
+        )
+    )
+    assert r.title == FALLBACK_TITLE
+
+
+def test_stored_text_has_no_invisible_marks(sources):
+    r = ok(validate(cand([("학교\u034f 공연\ufe0f이 있어요", ["e1"])]), sources, set()))
+    assert r.items[0].text == "학교 공연이 있어요"
+
+
+def test_unit_letters_that_start_a_word_are_not_units():
+    # 시각·날짜 뒤에 띄어 쓴 '원격'·'명동'·'건강검진'·'개학' 은 단위가 아니다(멀쩡한 문장을 버리지 않는다)
+    cases = [
+        ("14:30 원격 수업", "원격 수업"),
+        ("11월 10일 14:30 명동 쇼핑", "명동 쇼핑"),
+        ("11/10 명동 쇼핑", "명동 쇼핑"),
+        ("11월 10일 건강검진", "건강검진"),
+        ("11월 10일 개학식", "개학식"),
+        ("11월 10일 번개 모임", "번개 모임"),
+    ]
+    for text, label in cases:
+        src = build_sources([rec("event", "x", label, D10, "14:30")])
+        assert isinstance(validate(cand([(text, ["e1"])]), src, set()), Validated), text
+
+
+def test_ordinal_beon_jjae_is_not_a_count_unit(sources):
+    ok(validate(cand([("학교 공연 10번째 무대", ["e1"])]), sources, set()))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "학교 공연에 10명이 왔어요",
+        "학교 공연에 10명 왔어요",
+        "학교 공연에 10명, 11개",
+        "학교 공연 10원.",
+    ],
+)
+def test_unit_followed_by_particle_or_punctuation_is_still_a_unit(sources, text):
+    assert isinstance(validate(cand([(text, ["e1"])]), sources, set()), Failed), text
+
+
+def test_known_limit_other_units_are_not_checked(sources):
+    # 단위 목록(명·개·번·원·건) 밖의 표현은 검증하지 못한다: 존칭 '분', 나이·횟수, 금액 단위 '만원'. 한계로 고정한다.
+    for text in (
+        "학교 공연에 11분이 오셨어요",
+        "학교 공연에 11회 갔어요",
+        "학교 공연에 11만원을 냈어요",
+    ):
+        assert isinstance(validate(cand([(text, ["e1"])]), sources, set()), Validated), text
