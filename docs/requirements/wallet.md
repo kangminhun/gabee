@@ -23,14 +23,14 @@
 ## 화면
 - 지갑 탭: 월 선택기 → 월말 정산 알림(정산 담당자에게만, 있을 때만) → **정산 / 지출 / 용돈** 구역(`MoneySection`).
   - 정산: 지출 선택 → 고정 태그 3개(부모님·자녀·가족 전체) → 나눌 사람 → 정산하기, 구성원별 잔액과 최소 송금 목록, 송금 완료 표시와 취소, 정산 담당자 표시와 변경.
-  - 지출: "+ 지출 추가"(항목·금액), 내역 5개씩 더보기, 삭제. 지출에는 "미정산"·정산 태그 표시가 붙는다.
+  - 지출: "+ 지출 추가"(항목·금액·날짜, 날짜는 보고 있는 달 안에서 선택), 내역 5개씩 더보기, 내가 낸 정산 전 지출의 수정(항목·금액·날짜, 같은 달 안), 삭제. 지출에는 "미정산"·정산 태그 표시가 붙는다.
   - 용돈: 자녀별 잔액·받은 돈·쓴 돈·내역, 고정 주기(자동/리마인드), 수동 지급·사용 기록·취소, 자녀 본인의 용돈 요청과 부모의 승인·거절.
 - 화면에서 뺀 것: 현황판(삭제), 공동구독·위치·결제일 알림 배너·정산 요약 카드(코드는 주석으로 있음).
 - 서버 주소(`EXPO_PUBLIC_API_URL`)가 없을 때의 돌봄 임시 데이터 화면은 지웠다.
 
 ## API
 - 지갑 탭은 기존 `/billing/*`를 그대로 쓴다. 새 엔드포인트는 없다.
-  - 지출: `GET·POST /billing/expenses`, `DELETE /billing/expenses/{id}`, `GET /billing/summary`
+  - 지출: `GET·POST /billing/expenses`, `PATCH /billing/expenses/{id}`(수정), `DELETE /billing/expenses/{id}`, `GET /billing/summary`
   - 정산: `GET /billing/settlement`, `GET /billing/settlement/tags`, `POST /billing/settlement/tag`, `GET·PUT /billing/settlement/manager`, `PUT /billing/settlement/minors`, `POST /billing/settlement/payments`, `DELETE /billing/settlement/payments/{id}`
   - 용돈: `GET /billing/allowances`, `PUT·DELETE …/{child_id}/plan`, `POST …/plan/pay`, `POST …/credits`, `POST …/uses`, `POST …/requests`(+ approve·reject·취소), `DELETE …/entries/{id}`
   - 에이전트: `POST /billing/agent/chat`, `POST /billing/agent/confirm`
