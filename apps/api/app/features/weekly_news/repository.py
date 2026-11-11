@@ -22,6 +22,16 @@ def get_for_member(
     )
 
 
+def delete_for_member(db: Session, group_id: str, user_id: str) -> int:
+    """그 가족에서 그 구성원의 뉴스 줄을 모두 지운다(가족을 나갈 때). 다른 가족의 줄과 다른 구성원의 줄은 건드리지 않는다."""
+    result = db.execute(
+        delete(MemberWeeklyNews).where(
+            MemberWeeklyNews.group_id == group_id, MemberWeeklyNews.user_id == user_id
+        )
+    )
+    return result.rowcount or 0
+
+
 def is_stale(row: MemberWeeklyNews, now: datetime, age: timedelta) -> bool:
     """만드는 중인 줄이 `age` 보다 오래됐는가(서버가 죽어 pending 이 남은 경우)."""
     updated = row.updated_at

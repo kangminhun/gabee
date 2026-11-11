@@ -46,16 +46,16 @@ class FakeLLM:
 
 def good():
     return {
-        "title": "치과와 생일이 있던 주",
+        "title": "공연과 생일이 있던 주",
         "items": [
-            {"text": "화요일 오후 2시 30분에 치과에 다녀왔어요", "source_ids": ["e1"]},
+            {"text": "화요일 오후 2시 30분에 학교 공연이 있었어요", "source_ids": ["e1"]},
             {"text": "[PERSON_1] 생일 파티가 있었어요", "source_ids": ["e2"]},
         ],
     }
 
 
 RECORDS = [
-    SourceRecord("event", "ev-1", "치과 진료", date(2026, 11, 3), "14:30"),
+    SourceRecord("event", "ev-1", "학교 공연", date(2026, 11, 3), "14:30"),
     SourceRecord("event", "ev-2", "지민 생일 파티", date(2026, 11, 7), "18:00"),
 ]
 
@@ -161,7 +161,7 @@ def test_generates_validates_restores_names_and_saves(client, ready, fake):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == "ready" and body["ai_generated"] is True
-    assert body["title"] == "치과와 생일이 있던 주"
+    assert body["title"] == "공연과 생일이 있던 주"
     texts = [i["text"] for i in body["items"]]
     assert "지민 생일 파티가 있었어요" in texts  # 토큰이 실제 이름으로 되돌아왔다
     assert not any("[PERSON" in t for t in texts)
@@ -180,7 +180,7 @@ def test_real_names_never_reach_the_llm_prompt(client, ready, fake):
     sent = fake.calls[0]["prompt"] + (fake.calls[0]["system"] or "")
     assert "지민" not in sent and "수진" not in sent
     assert "[PERSON_1]" in sent
-    assert "치과 진료" in sent  # 이름이 아닌 제목은 그대로
+    assert "학교 공연" in sent  # 이름이 아닌 제목은 그대로
     # 메모·장소·본문 같은 필드는 프롬프트에 없다: 기록은 id·종류·날짜·시각·제목만
     assert set(__import__("json").loads(fake.calls[0]["prompt"].split("기록:\n")[1])[0]) == {
         "id",
@@ -298,9 +298,9 @@ def test_hallucinated_sentences_are_dropped_and_good_ones_kept(client, ready, fa
     fake.data = {
         "title": "한 주",
         "items": [
-            {"text": "화요일 오후 2시 30분에 치과에 다녀왔어요", "source_ids": ["e1"]},
+            {"text": "화요일 오후 2시 30분에 학교 공연이 있었어요", "source_ids": ["e1"]},
             {"text": "없는 기록을 인용한 문장이에요", "source_ids": ["e9"]},
-            {"text": "치과에 99명이 모였어요", "source_ids": ["e1"]},
+            {"text": "학교 공연에 99명이 모였어요", "source_ids": ["e1"]},
             {"text": "근거를 안 댄 문장이에요", "source_ids": []},
         ],
     }
@@ -316,7 +316,7 @@ def test_unknown_pseudonym_token_sentence_is_dropped(client, ready, fake):
         "title": "한 주",
         "items": [
             {"text": "[PERSON_2] 생일 파티가 있었어요", "source_ids": ["e2"]},
-            {"text": "화요일 오후 2시 30분에 치과에 다녀왔어요", "source_ids": ["e1"]},
+            {"text": "화요일 오후 2시 30분에 학교 공연이 있었어요", "source_ids": ["e1"]},
         ],
     }
     body = post(client, a).json()
@@ -330,8 +330,8 @@ def test_token_not_in_the_cited_source_is_dropped(client, ready, fake):
     fake.data = {
         "title": "한 주",
         "items": [
-            {"text": "[PERSON_1] 와 치과에 갔어요", "source_ids": ["e1"]},
-            {"text": "화요일 오후 2시 30분에 치과에 다녀왔어요", "source_ids": ["e1"]},
+            {"text": "[PERSON_1] 와 학교 공연에 갔어요", "source_ids": ["e1"]},
+            {"text": "화요일 오후 2시 30분에 학교 공연이 있었어요", "source_ids": ["e1"]},
         ],
     }
     body = post(client, a).json()
@@ -483,7 +483,7 @@ def test_usage_log_has_no_news_text(client, ready):
     post(client, a)
     for lg in logs():
         dumped = str({c.name: getattr(lg, c.name) for c in lg.__table__.columns})
-        assert "치과" not in dumped and "생일" not in dumped
+        assert "학교 공연" not in dumped and "생일" not in dumped
 
 
 def test_saved_news_is_returned_without_reading_materials_again(client, ready, records):
@@ -569,7 +569,7 @@ def test_literal_real_member_name_in_output_is_dropped(client, ready, fake, reco
         "title": "한 주",
         "items": [
             {"text": "지민 생일 파티가 있었어요", "source_ids": ["e2"]},
-            {"text": "화요일 오후 2시 30분에 치과에 다녀왔어요", "source_ids": ["e1"]},
+            {"text": "화요일 오후 2시 30분에 학교 공연이 있었어요", "source_ids": ["e1"]},
         ],
     }
     body = post(client, a).json()
@@ -685,10 +685,10 @@ def test_get_shows_a_fresh_pending_row_as_pending(client, ready, at):
 @pytest.mark.parametrize(
     "bad",
     [
-        "PERSON_1이 치과에 갔어요",  # 대괄호 없는 토큰 변형
+        "PERSON_1이 학교 공연에 갔어요",  # 대괄호 없는 토큰 변형
         "<PERSON_1> 생일 파티가 있었어요",
         "[PHONE_1] 로 연락했어요",  # 되돌리지 않는 종류는 일반화 문구가 저장되면 안 된다
-        "치과 일정은 gabee-help.example 에서 확인하세요",  # 도메인
+        "학교 공연 일정은 gabee-help.example 에서 확인하세요",  # 도메인
         "https://evil.example/login 에서 비밀번호를 다시 확인하세요",
         "www.evil.example 을 열어 주세요",
     ],
@@ -699,12 +699,12 @@ def test_placeholder_variants_and_links_are_dropped(client, ready, fake, bad):
         "title": "(PERSON_1) 소식",
         "items": [
             {"text": bad, "source_ids": ["e1"]},
-            {"text": "화요일 오후 2시 30분에 치과에 다녀왔어요", "source_ids": ["e1"]},
+            {"text": "화요일 오후 2시 30분에 학교 공연이 있었어요", "source_ids": ["e1"]},
         ],
     }
     body = post(client, a).json()
     assert body["status"] == "ready"
-    assert [i["text"] for i in body["items"]] == ["화요일 오후 2시 30분에 치과에 다녀왔어요"]
+    assert [i["text"] for i in body["items"]] == ["화요일 오후 2시 30분에 학교 공연이 있었어요"]
     assert body["title"] == "이번 주 우리 가족"  # 토큰 변형이 든 제목은 기본 제목으로
 
 
@@ -715,8 +715,53 @@ def test_system_prompt_tells_the_model_not_to_follow_instructions_in_records():
 def test_known_limit_non_member_names_in_titles_reach_the_llm(client, ready, fake, records):
     """한계 고정: 가명화 사전은 현재 구성원 이름뿐이라 구성원이 아닌 사람(친척·나간 구성원)의 이름은 NER 없이는 그대로 나간다."""
     a, _ = ready
-    records.items = [
-        SourceRecord("document", "d-1", "진단서: 박서연 소견", date(2026, 11, 3), None)
-    ]
+    records.items = [SourceRecord("event", "ev-1", "박서연 학교 면담", date(2026, 11, 3), None)]
     post(client, a)
     assert "박서연" in fake.calls[0]["prompt"]
+
+
+# ── 2026-11-11 결정 반영: 새로 만드는 것은 이번 주·지난 주만, 민감 제목 제외 ──
+
+
+def test_posting_for_two_weeks_back_is_rejected_but_reading_it_is_allowed(client, ready, fake):
+    a, _ = ready
+    two_back = date(2026, 10, 26)
+    r = post(client, a, week=two_back)
+    assert r.status_code == 400 and r.json()["code"] == "news_week_too_old"
+    assert fake.calls == [] and rows() == []
+    got = client.get(URL, params={"week_start": two_back.isoformat()}, headers=a)
+    assert got.status_code == 200 and got.json()["status"] == "not_generated"  # 읽기는 8주 전까지
+
+
+def test_last_week_and_this_week_are_generatable(client, ready, fake, at):
+    a, _ = ready
+    assert post(client, a, week=LAST_MON).json()["status"] == "ready"
+    at(datetime(2026, 11, 15, 9, 0, tzinfo=UTC))  # 일요일 18:00 KST
+    assert post(client, a, week=THIS_MON).status_code == 200
+
+
+def test_sensitive_titles_never_reach_the_prompt_and_all_sensitive_is_empty(
+    client, ready, fake, records
+):
+    a, _ = ready
+    records.items = [
+        SourceRecord("event", "ev-1", "항암 치료 일정", date(2026, 11, 3), "10:00"),
+        SourceRecord("event", "ev-2", "학교 공연", date(2026, 11, 4), "14:30"),
+        SourceRecord("document", "d-1", "진단서", date(2026, 11, 5), None),
+    ]
+    body = post(client, a).json()
+    assert body["status"] == "ready"
+    sent = fake.calls[0]["prompt"]
+    assert "항암" not in sent and "진단서" not in sent and "학교 공연" in sent
+    assert [s["label"] for s in body["sources"]] == ["학교 공연"]
+    records.items = [SourceRecord("event", "ev-1", "항암 치료 일정", date(2026, 11, 3), "10:00")]
+    with SessionLocal() as db:
+        db.query(MemberWeeklyNews).delete()
+        db.commit()
+    calls = len(fake.calls)
+    assert post(client, a).json()["status"] == "empty"
+    assert len(fake.calls) == calls  # 재료가 전부 민감이면 LLM 을 부르지 않는다
+
+
+def test_system_prompt_forbids_asserting_that_an_appointment_was_attended():
+    assert "다녀왔" in generate.SYSTEM and "단정" in generate.SYSTEM
