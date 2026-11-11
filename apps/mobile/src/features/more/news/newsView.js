@@ -40,9 +40,12 @@ export function describeNewsError(error) {
       return { title: "아직 만들 수 없어요", message: "이번 주 뉴스는 일요일 저녁부터 만들 수 있어요.", retry: false };
     case "news_week_too_old":
       return { title: "만들 수 없는 주예요", message: "뉴스는 이번 주와 지난 주만 새로 만들 수 있어요.", retry: false };
+    case "llm_unavailable":
+      return { title: "지금은 만들 수 없어요", message: "AI 기능이 아직 서버에 설정되지 않았어요. 가족 관리자에게 알려 주세요.", retry: false };
+    case "invalid_week":
+      return { title: "만들 수 없는 주예요", message: "이 주의 뉴스는 만들 수 없어요.", retry: false };
     case "ai_busy":
     case "llm_failed":
-    case "llm_unavailable":
       return { title: "뉴스를 만들지 못했어요", message: "AI 요청을 처리하지 못했어요. 잠시 뒤에 다시 시도해 주세요.", retry: true };
     default:
       return { title: "불러오지 못했어요", message: "잠시 뒤에 다시 시도해 주세요.", retry: true };
@@ -90,23 +93,30 @@ export function newsCardView({ phase, offset, news, creating = false, createErro
     const e = describeNewsError(error);
     return { kind: "error", title: e.title, message: e.message, action: "reload", actionLabel: "다시 불러오기" };
   }
-  const notice = createError ? (({ title, message }) => ({ title, message }))(describeNewsError(createError)) : undefined;
+  const failure = createError ? describeNewsError(createError) : null;
+  const notice = failure ? { title: failure.title, message: failure.message } : undefined;
+  const stuck = Boolean(failure) && !failure.retry; // 다시 눌러도 같은 오류가 나는 경우: 버튼을 잠근다
   const create = canCreateNews(offset);
   switch (news.status) {
     case "ready":
       return { kind: "ready", title: news.title || "가족 뉴스", items: news.items ?? [], sources: news.sources ?? [], note: SAVED_NOTE };
     case "pending":
-      return { kind: "pending", message: "뉴스를 만들고 있어요. 잠시 뒤에 다시 열어 보세요." };
+      return { kind: "pending", message: "뉴스를 만들고 있어요. 다 되면 이 자리에 보여 드릴게요." };
     case "too_early":
       return { kind: "too_early", message: "이번 주 뉴스는 일요일 저녁 이후에 만들 수 있어요." };
     case "empty":
-      return { kind: "empty", message: "공유한 일정이 없어서 뉴스를 만들지 못했어요. 일정을 공유하면 다음 주에 만들 수 있어요." };
+      return {
+        kind: "empty",
+        message: "공유한 일정·할 일·문서가 없어서 뉴스를 만들지 못했어요. 공유한 뒤에 다시 확인할 수 있어요.",
+        notice,
+        ...(create ? { action: "create", actionLabel: "다시 확인하기", busy: creating || stuck } : {}),
+      };
     case "failed":
       return {
         kind: "failed",
-        message: "뉴스를 만들지 못했어요. 위의 리포트는 그대로 볼 수 있어요.",
+        message: "뉴스를 만들지 못했어요. 아래 리포트는 그대로 볼 수 있어요.",
         notice,
-        ...(create ? { action: "create", actionLabel: "다시 시도", busy: creating } : {}),
+        ...(create ? { action: "create", actionLabel: "다시 시도", busy: creating || stuck } : {}),
       };
     default:
       if (!create) return { kind: "missing", message: "이 주의 뉴스는 만들어지지 않았어요. 뉴스는 이번 주와 지난 주만 만들 수 있어요." };
@@ -116,7 +126,7 @@ export function newsCardView({ phase, offset, news, creating = false, createErro
         notice,
         action: "create",
         actionLabel: creating ? "만드는 중…" : "뉴스 만들기",
-        busy: creating,
+        busy: creating || stuck,
       };
   }
 }

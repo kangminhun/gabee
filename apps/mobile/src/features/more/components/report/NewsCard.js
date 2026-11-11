@@ -25,9 +25,9 @@ export default function NewsCard({ phase, offset, news, error, creating, createE
   const v = newsCardView({ phase, offset, news, error, creating, createError });
   const onAction = v.action === "create" ? onCreate : onReload;
   return (
-    <View style={styles.card} accessibilityLabel="가족 뉴스">
+    <View style={styles.card}>
       <View style={styles.head}>
-        <Text style={styles.label}>가족 뉴스</Text>
+        <Text style={styles.label} accessibilityRole="header">가족 뉴스</Text>
         <Text style={styles.source}>AI가 공유 기록으로 정리했어요</Text>
       </View>
       {v.kind === "loading" ? (
@@ -57,8 +57,8 @@ export default function NewsCard({ phase, offset, news, error, creating, createE
               <Pressable
                 key={`${i}-${item.text}`}
                 onPress={() => onOpenItem(route)}
-                accessibilityRole="link"
-                accessibilityLabel={`${item.text}. 일정에서 확인하기`}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.text}${labels ? `. 근거: ${labels}` : ""}. 일정에서 확인하기`}
               >
                 {body}
               </Pressable>
@@ -71,6 +71,7 @@ export default function NewsCard({ phase, offset, news, error, creating, createE
       ) : null}
       {v.kind !== "loading" && v.kind !== "ready" ? (
         <>
+          {v.title ? <Text style={styles.title}>{v.title}</Text> : null}
           <Text style={styles.message}>{v.message}</Text>
           {v.notice ? (
             <View style={styles.notice} accessibilityRole="alert">

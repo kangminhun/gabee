@@ -77,10 +77,22 @@ test("너무 이른 주·재료 없음·만들지 못함 안내", () => {
   assert.equal(early.action, undefined);
   const empty = newsCardView({ phase: "loaded", offset: 0, news: news("empty") });
   assert.equal(empty.kind, "empty");
-  assert.equal(empty.action, undefined);
+  assert.doesNotMatch(empty.message, /다음 주/);
+  assert.equal(empty.action, "create"); // 서버는 empty 를 다시 보내면 새로 확인한다
+  assert.equal(newsCardView({ phase: "loaded", offset: -2, news: news("empty") }).action, undefined);
   const failed = newsCardView({ phase: "loaded", offset: 0, news: news("failed") });
   assert.equal(failed.kind, "failed");
   assert.equal(failed.action, "create");
+  assert.doesNotMatch(failed.message, /위의/);
+});
+
+test("다시 해도 소용없는 오류 뒤에는 버튼이 눌리지 않고, 기다리면 되는 오류는 눌린다", () => {
+  const view = (error) => newsCardView({ phase: "loaded", offset: 0, news: news("not_generated"), createError: error });
+  assert.equal(view(new ApiError(403, "ai_not_enabled", "")).busy, true);
+  assert.equal(view(new ApiError(429, "ai_daily_limit_user", "")).busy, true);
+  assert.equal(view(new ApiError(503, "llm_unavailable", "")).busy, true);
+  assert.equal(view(new ApiError(429, "ai_cooldown", "", 5)).busy, false);
+  assert.equal(view(new ApiError(503, "llm_failed", "")).busy, false);
 });
 
 test("만들기 실패는 카드 안 알림으로 보이고 버튼이 남는다", () => {
@@ -105,6 +117,7 @@ test("오류 코드별 문구: 동의 꺼짐·한도·간격·이른 주·AI 실
   assert.match(cool.message, /7초/);
   assert.equal(describeNewsError(new ApiError(409, "news_not_ready", "")).retry, false);
   assert.equal(describeNewsError(new ApiError(503, "llm_failed", "")).retry, true);
+  assert.equal(describeNewsError(new ApiError(503, "llm_unavailable", "")).retry, false);
   assert.equal(describeNewsError(new ApiError(0, "network_error", "")).retry, true);
   assert.equal(describeNewsError(new Error("boom")).retry, true);
 });
