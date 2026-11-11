@@ -24,6 +24,11 @@ TICK = timedelta(milliseconds=1)
 _active = False
 
 
+def is_frozen() -> bool:
+    """고정 시계가 열려 있는가(시드는 날짜가 고정된 안에서만 만든다)."""
+    return _active
+
+
 def _midnight_after(now: datetime) -> datetime:
     local = now.astimezone(KST)
     return datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), tzinfo=KST)
