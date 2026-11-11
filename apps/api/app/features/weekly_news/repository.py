@@ -240,7 +240,7 @@ def save_ok(
 
 
 def member_names(db: Session, group_id: str) -> list[tuple[str, ...]]:
-    """가족 구성원의 이름 사전. 한 사람은 (실제 이름, 표시 이름) 묶음이고 첫 번째가 대표 이름이다. 정렬해 같은 구성이면 같은 순서."""
+    """가족 구성원의 이름 사전. 한 사람은 (표시 이름, 실제 이름) 묶음이고 첫 번째가 대표 이름이다(표시 이름이 없으면 실제 이름). 저장되는 문장에는 대표 이름이 들어간다. 정렬해 같은 구성이면 같은 순서."""
     rows = db.execute(
         select(User.name, GroupMember.display_name)
         .join(GroupMember, GroupMember.user_id == User.id)
@@ -251,7 +251,7 @@ def member_names(db: Session, group_id: str) -> list[tuple[str, ...]]:
         real = " ".join((name or "").split())
         shown = " ".join((display or "").split())
         if real:
-            people.add((real, shown) if shown and shown != real else (real,))
+            people.add((shown, real) if shown and shown != real else (real,))
         elif shown:
             people.add((shown,))
     return sorted(people)

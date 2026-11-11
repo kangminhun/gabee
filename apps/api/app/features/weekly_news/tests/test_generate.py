@@ -827,3 +827,54 @@ def test_a_request_whose_claim_was_taken_over_does_not_overwrite_the_newer_one(
     only = rows()
     assert [x.status for x in only] == ["pending"] and only[0].body is None
     assert body["status"] == "pending" and not body.get("items")
+
+
+def test_stored_sentence_uses_the_display_name_not_the_account_real_name(
+    client, ready, fake, records
+):
+    """대표 이름은 표시 이름이다: 저장되는 문장에 계정 실명이 영구히 남지 않는다(나간 사람이 다른 구성원의 뉴스에 남을 때도 표시 이름)."""
+    a, _ = ready
+    _rename(client, a, name="김지민", display="지니")
+    records.items = [SourceRecord("event", "ev-1", "지니 축구", date(2026, 11, 3), "15:00")]
+    fake.data = {
+        "title": "축구가 있던 주",
+        "items": [{"text": "[PERSON_1]가 15시에 축구를 했어요", "source_ids": ["e1"]}],
+    }
+    body = post(client, a).json()
+    assert body["status"] == "ready", body
+    text = body["items"][0]["text"]
+    assert "지니" in text and "김지민" not in text
+    saved = rows()[0].body
+    assert "김지민" not in str(saved)
+    assert "김지민" not in fake.calls[0]["prompt"] and "지니" not in fake.calls[0]["prompt"]
+
+
+def test_news_made_for_a_member_keeps_a_child_name_after_the_child_leaves(
+    client, ready, fake, records
+):
+    """엄마의 뉴스에 자녀 이름이 들어 있어도, 자녀가 가족을 나가면 지워지는 것은 자녀 본인의 뉴스뿐이다. 엄마의 뉴스와 그 안의 이름은 그대로다."""
+    from app.features.weekly_news import service
+
+    mom, child = ready
+    _rename(client, child, display="하늘")
+    records.items = [SourceRecord("event", "ev-1", "하늘 축구", date(2026, 11, 3), "15:00")]
+    fake.data = {
+        "title": "축구가 있던 주",
+        "items": [{"text": "[PERSON_1]가 15시에 축구를 했어요", "source_ids": ["e1"]}],
+    }
+    assert post(client, mom).json()["status"] == "ready"
+    assert post(client, child).json()["status"] == "ready"
+    mom_id, gid = _ids(client, mom)
+    child_id, _ = _ids(client, child)
+
+    with SessionLocal() as db:
+        service.delete_my_news_on_leave(
+            db, gid, child_id
+        )  # 자녀가 나간다(같은 트랜잭션에서 본인 뉴스만 삭제)
+        db.commit()
+
+    left = rows()
+    assert [x.user_id for x in left] == [mom_id]
+    assert "하늘" in left[0].body["items"][0]["text"]
+    kept = client.get(URL, params={"week_start": LAST_MON.isoformat()}, headers=mom).json()
+    assert kept["status"] == "ready" and "하늘" in kept["items"][0]["text"]
