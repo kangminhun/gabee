@@ -129,7 +129,8 @@ def _bad_text(sess, text: str) -> bool:
         return True
     if _LOOSE_TOKEN.search(_BRACKETED.sub("", text)):
         return True
-    return bool(_LINK.search(text))
+    # 저장되는 것은 NFKC 로 정규화한 형태라(전각 ｗｗｗ．ｅｖｉｌ．ｃｏｍ 은 www.evil.com 이 된다) 정규화한 뒤에도 본다
+    return bool(_LINK.search(text) or _LINK.search(evidence._clean(text)))
 
 
 def _build_result(
@@ -174,6 +175,10 @@ def _build_result(
     # 복원 뒤에도 자리표시가 남았거나 일반화 문구가 들어갔으면 그 문장은 버린다(제목은 기본 제목으로)
     restored["items"] = [i for i in restored["items"] if not contains_placeholders(i["text"])]
     if contains_placeholders(restored["title"]):
+        restored["title"] = ""
+    # 복원한 문장에 링크가 있으면 버린다(가명 상태 검사를 빠져나간 변형에 대한 마지막 확인)
+    restored["items"] = [i for i in restored["items"] if not _LINK.search(i["text"])]
+    if _LINK.search(restored["title"]):
         restored["title"] = ""
     second = evidence.validate(restored, sources, [])
     if isinstance(second, evidence.Failed):
@@ -269,12 +274,25 @@ def generate_news(
                 collected.unavailable,
             )
         except Exception:
-            # 예상 못 한 오류(DB·가명화 등)가 줄을 pending 으로 남기지 않게 한다. ai_guard 오류는 이미 놓았고, 놓은 뒤에는 무해하다
+            # 예상 못 한 오류(DB·가명화 등)와 ai_guard 오류(한도·동의·키)가 줄을 pending 으로 남기지 않게 한다(놓기는 여기서 한 번만)
             repository.release_claim(db, group_id, user_id, week_start, previous)
             raise
     finally:
         if sess is not None:
             sess.close()
+
+
+def _current(db: Session, group_id: str, user_id: str, week_start: date, saved) -> NewsOut:
+    """저장 결과를 응답으로. 저장하지 못했으면(줄이 지워졌거나 다른 요청이 넘겨받음) 지금 줄의 상태를 돌려주고, 줄이 없으면 만들지 않은 상태다."""
+    if saved is not None:
+        return _from_row(saved, week_start)
+    db.expire_all()
+    row = repository.get_for_member(db, group_id, user_id, week_start)
+    if row is None:
+        return NewsOut(
+            status="not_generated", week_start=week_start, week_end=week_end_of(week_start)
+        )
+    return _from_row(row, week_start)
 
 
 def _generate_claimed(
@@ -294,11 +312,13 @@ def _generate_claimed(
     if not sources:
         if unavailable:  # 재료를 못 읽은 것이지 이번 주가 빈 것이 아니다: 영구 empty 로 두지 않고 나중에 다시 만들 수 있게
             row = repository.save_status(
-                db, group_id, user_id, week_start, "failed", ERR_SOURCES, now
+                db, group_id, user_id, week_start, "failed", ERR_SOURCES, now, claimed_at=now
             )
         else:
-            row = repository.save_status(db, group_id, user_id, week_start, "empty", None, now)
-        return _from_row(row, week_start)
+            row = repository.save_status(
+                db, group_id, user_id, week_start, "empty", None, now, claimed_at=now
+            )
+        return _current(db, group_id, user_id, week_start, row)
 
     outcome: dict = {}
     holder: dict = {}
@@ -330,8 +350,7 @@ def _generate_claimed(
         )
     except ApiError as exc:
         if exc.code != "llm_failed":
-            repository.release_claim(db, group_id, user_id, week_start, previous)
-            raise
+            raise  # 줄은 바깥 except 가 한 번 놓는다
         res = holder.get("res")
         row = repository.save_status(
             db,
@@ -344,8 +363,9 @@ def _generate_claimed(
             model=res.model if res else None,
             input_tokens=res.input_tokens if res else None,
             output_tokens=res.output_tokens if res else None,
+            claimed_at=now,
         )
-        return _from_row(row, week_start)
+        return _current(db, group_id, user_id, week_start, row)
 
     res = holder["res"]
     row = repository.save_ok(
@@ -360,8 +380,9 @@ def _generate_claimed(
         input_tokens=res.input_tokens,
         output_tokens=res.output_tokens,
         now=now,
+        claimed_at=now,
     )
-    return _from_row(row, week_start)
+    return _current(db, group_id, user_id, week_start, row)
 
 
 __all__ = ["generate_news", "register", "FEATURE", "MemberWeeklyNews"]

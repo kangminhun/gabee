@@ -196,3 +196,31 @@ def test_leaving_still_works_when_the_news_table_is_not_ready(client, family, mo
 
     monkeypatch.setattr(service.monitor, "status", weekly_sources.monitor.status)
     assert client.post(LEAVE_FAMILY, headers=b).status_code == 204
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "이비인후과 예약",
+        "정신건강의학과 상담",
+        "비뇨기과 진료",
+        "신경과 예약",
+        "독감 예방주사",
+        "백신 맞는 날",
+        "응급실 다녀옴",
+        "보건소 방문",
+        "심리상담",
+        "요양원 면회",
+        "적금 만기",
+        "카드값 납부",
+        "월세 이체",
+        "경찰서 방문",
+        "Dentist appointment",
+        "hospital visit",
+    ],
+)
+def test_common_medical_and_money_words_are_excluded_from_materials(title):
+    """2026-11-11 결정(의료·금융 주제 사전 제외): 흔한 진료과·금융어가 목록에서 빠지면 제목이 외부 AI 로 나간다."""
+    from app.shared.weekly_sources import is_sensitive_topic
+
+    assert is_sensitive_topic(title)

@@ -142,6 +142,38 @@ def _upsert(db: Session, group_id: str, user_id: str, week_start: date, now: dat
     return row
 
 
+def _finish(
+    db: Session,
+    group_id: str,
+    user_id: str,
+    week_start: date,
+    now: datetime,
+    claimed_at: datetime | None,
+    **values,
+) -> MemberWeeklyNews | None:
+    """결과를 저장한다. `claimed_at`(내가 차지한 시각)을 주면 **그 줄이 아직 내가 차지한 그대로일 때만** 저장하고, 아니면 None 이다.
+    생성 도중 가족을 나가 줄이 지워졌거나(새로 만들면 나간 사람의 뉴스가 되살아난다), 차지를 다른 요청이 넘겨받은 경우다.
+    `claimed_at` 이 None 이면 줄이 없어도 만든다(시험 준비용)."""
+    if claimed_at is None:
+        return _upsert(db, group_id, user_id, week_start, now, **values)
+    result = db.execute(
+        update(MemberWeeklyNews)
+        .where(
+            MemberWeeklyNews.group_id == group_id,
+            MemberWeeklyNews.user_id == user_id,
+            MemberWeeklyNews.week_start == week_start,
+            MemberWeeklyNews.status == "pending",
+            MemberWeeklyNews.updated_at == claimed_at,
+        )
+        .values(**values, updated_at=now)
+    )
+    db.commit()
+    if result.rowcount != 1:
+        return None
+    db.expire_all()  # 대량 UPDATE 는 세션이 들고 있는 옛 객체를 고치지 않는다: 저장된 모습을 새로 읽는다
+    return get_for_member(db, group_id, user_id, week_start)
+
+
 def save_status(
     db: Session,
     group_id: str,
@@ -154,14 +186,16 @@ def save_status(
     model: str | None = None,
     input_tokens: int | None = None,
     output_tokens: int | None = None,
-) -> MemberWeeklyNews:
-    """`failed`·`empty` 로 저장한다(문장·근거 없음, 고정 오류 코드만)."""
-    return _upsert(
+    claimed_at: datetime | None = None,
+) -> MemberWeeklyNews | None:
+    """`failed`·`empty` 로 저장한다(문장·근거 없음, 고정 오류 코드만). `claimed_at` 은 `_finish` 참고."""
+    return _finish(
         db,
         group_id,
         user_id,
         week_start,
         now,
+        claimed_at,
         status=status,
         body=None,
         sources=None,
@@ -185,13 +219,15 @@ def save_ok(
     input_tokens: int,
     output_tokens: int,
     now: datetime,
-) -> MemberWeeklyNews:
-    return _upsert(
+    claimed_at: datetime | None = None,
+) -> MemberWeeklyNews | None:
+    return _finish(
         db,
         group_id,
         user_id,
         week_start,
         now,
+        claimed_at,
         status="ok",
         body=body,
         sources=sources,

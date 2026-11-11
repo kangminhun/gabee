@@ -691,6 +691,8 @@ def test_get_shows_a_fresh_pending_row_as_pending(client, ready, at):
         "학교 공연 일정은 gabee-help.example 에서 확인하세요",  # 도메인
         "https://evil.example/login 에서 비밀번호를 다시 확인하세요",
         "www.evil.example 을 열어 주세요",
+        "ｗｗｗ．ｅｖｉｌ．ｅｘａｍｐｌｅ 을 열어 주세요",  # 전각 문자로 쓴 링크(NFKC 로 저장되면 링크가 된다)
+        "ｈｔｔｐｓ：／／ｅｖｉｌ．ｅｘａｍｐｌｅ／ｌｏｇｉｎ 에서 확인하세요",
     ],
 )
 def test_placeholder_variants_and_links_are_dropped(client, ready, fake, bad):
@@ -765,3 +767,63 @@ def test_sensitive_titles_never_reach_the_prompt_and_all_sensitive_is_empty(
 
 def test_system_prompt_forbids_asserting_that_an_appointment_was_attended():
     assert "다녀왔" in generate.SYSTEM and "단정" in generate.SYSTEM
+
+
+def test_full_width_link_in_the_title_falls_back_to_the_default_title(client, ready, fake):
+    a, _ = ready
+    fake.data = {
+        "title": "ｗｗｗ．ｅｖｉｌ．ｅｘａｍｐｌｅ 소식",
+        "items": [{"text": "화요일 오후 2시 30분에 학교 공연이 있었어요", "source_ids": ["e1"]}],
+    }
+    body = post(client, a).json()
+    assert body["status"] == "ready" and body["title"] == "이번 주 우리 가족"
+
+
+def _during_the_llm_call(monkeypatch, action):
+    """LLM 호출 뒤 검증 단계에서 다른 일이 일어난 것처럼 `action(uid, gid)` 를 한 번 실행한다."""
+    original = generate._build_result
+
+    def wrapped(*args, **kwargs):
+        action()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(generate, "_build_result", wrapped)
+
+
+def test_leaving_the_family_during_generation_does_not_resurrect_the_news(
+    client, ready, fake, monkeypatch
+):
+    """생성 도중(차지 뒤) 가족을 나가면 뉴스 줄이 지워진다. 이어서 저장이 줄을 새로 만들어 나간 사람의 뉴스가 남으면 안 된다."""
+    from app.features.weekly_news import repository
+
+    a, _ = ready
+    uid, gid = _ids(client, a)
+
+    def leave():
+        with SessionLocal() as other:
+            repository.delete_for_member(other, gid, uid)
+            other.commit()
+
+    _during_the_llm_call(monkeypatch, leave)
+    body = post(client, a).json()
+    assert rows() == []
+    assert body["status"] != "ready" and not body.get("items")
+
+
+def test_a_request_whose_claim_was_taken_over_does_not_overwrite_the_newer_one(
+    client, ready, fake, monkeypatch
+):
+    """오래 걸린 요청의 차지를 다른 요청이 넘겨받았다면(updated_at 이 바뀜), 앞선 요청의 결과가 그 줄을 덮어쓰면 안 된다."""
+    a, _ = ready
+
+    def takeover():
+        with SessionLocal() as other:
+            row = other.query(MemberWeeklyNews).one()
+            row.updated_at = row.updated_at + timedelta(minutes=6)
+            other.commit()
+
+    _during_the_llm_call(monkeypatch, takeover)
+    body = post(client, a).json()
+    only = rows()
+    assert [x.status for x in only] == ["pending"] and only[0].body is None
+    assert body["status"] == "pending" and not body.get("items")
