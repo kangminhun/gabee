@@ -97,7 +97,8 @@ def _due_evening(db: Session, now: datetime) -> list[tuple[str, str]]:
     if local.time() < time(EVENING_HOUR, 0):
         return []
     tomorrow = local.date() + timedelta(days=1)
-    evening = datetime.combine(local.date(), time(EVENING_HOUR, 0), tzinfo=tz)
+    # created_at 은 UTC 로 저장된다. SQLite 는 시간대를 버리고 숫자만 비교하므로 같은 UTC 기준으로 맞춘다(PostgreSQL 은 어느 쪽이든 같은 순간)
+    evening = datetime.combine(local.date(), time(EVENING_HOUR, 0), tzinfo=tz).astimezone(UTC)
     rows = db.execute(
         select(Event.id, Event.user_id)
         .where(

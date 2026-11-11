@@ -3,7 +3,7 @@
 한 번만 간다. 문구는 고정이라 내용을 싣지 않는다."""
 
 import uuid
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -319,7 +319,13 @@ def test_timed_items_are_not_pushed_in_the_evening(client, home, sent):
 def test_untimed_item_created_after_the_evening_is_not_pushed_right_away(client, home, sent):
     """밤 10시에 "내일 할 일"을 만든 사람에게 곧바로 "내일 챙길 일정"이 가면 소음이다."""
     a, _, group = home
-    _notimed(_me(client, a), group["id"], TOMORROW, kind=2, created_at=EVE + timedelta(hours=1))
+    _notimed(
+        _me(client, a),
+        group["id"],
+        TOMORROW,
+        kind=2,
+        created_at=(EVE + timedelta(hours=1)).astimezone(UTC),
+    )  # 앱처럼 UTC 로 저장
     assert _run(EVE + timedelta(hours=2)) == 0 and sent() == []
 
 
