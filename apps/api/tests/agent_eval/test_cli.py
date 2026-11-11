@@ -358,3 +358,50 @@ def test_a_dev_dry_run_counts_the_file_and_rejects_cases_of_another_split(tmp_pa
     mixed = _cases_file(tmp_path / "m.json", new_case("d-1"), new_case("v-1", split="val"))
     assert main(["--split", "dev", "--dev-file", mixed], tmp_path)[0] == cli.ACCESS
     assert main(["--split", "dev"], tmp_path)[0] == cli.ACCESS  # dev 파일이 없으면 시작하지 않는다
+
+
+def _stub_runner(monkeypatch, tmp_path, spends, halted_at=None):
+    """runner.run_cases 를 가짜로 바꿔 분할마다 spends 만큼 쓴 것처럼 보고한다. 받은 승인 금액을 기록해 돌려준다."""
+    from types import SimpleNamespace
+
+    from app.shared.config import settings
+    from evals.agent_eval import runner
+
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-test-secret")
+    monkeypatch.setattr(cli, "_load", lambda *a, **k: [])
+    seen: list[D] = []
+
+    def fake_run(source, options, ledger=None):
+        i = len(seen)
+        seen.append(options.approved_usd)
+        ledger.total = D(spends[i])
+        return SimpleNamespace(
+            ledger=ledger,
+            run_dir=None,
+            halted="멈춤" if halted_at == i else "",
+            all_counted_passed=True,
+            summary_lines=lambda: [],
+        )
+
+    monkeypatch.setattr(runner, "run_cases", fake_run)
+    return seen
+
+
+def _real_args(tmp_path):
+    return cli.build_parser().parse_args(["--results-dir", str(tmp_path / "results")])
+
+
+def test_a_multi_split_real_command_shares_one_approved_amount(tmp_path, monkeypatch):
+    seen = _stub_runner(monkeypatch, tmp_path, ["0.6", "0.6", "0.1"])
+    plan = cli.Plan("real", ("legacy", "dev", "val"), D("1"), "r", 1, ())
+    lines: list[str] = []
+    code = cli._execute(_real_args(tmp_path), plan, lines.append)
+    assert seen == [D("1"), D("0.4")]  # 둘째 분할은 남은 금액만 받는다
+    assert code == cli.HALTED and "다 써서" in "\n".join(lines)  # 셋째 분할은 시작하지 않았다
+
+
+def test_a_budget_halt_in_one_split_stops_the_remaining_splits(tmp_path, monkeypatch):
+    seen = _stub_runner(monkeypatch, tmp_path, ["0.1", "0.1", "0.1"], halted_at=0)
+    plan = cli.Plan("real", ("legacy", "dev", "val"), D("1"), "r", 1, ())
+    code = cli._execute(_real_args(tmp_path), plan, lambda _: None)
+    assert code == cli.HALTED and len(seen) == 1

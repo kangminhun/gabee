@@ -790,9 +790,11 @@ def _save(report: RunReport, options: RunOptions, ids: list[str], started: str) 
         "started_at": started,
     }
     usages = [u.as_dict() for u in (report.ledger.usages if report.ledger else [])]
-    if report.stored:
+    if (
+        report.stored or usages
+    ):  # 사례가 없어도 지출이 있으면 manifest·usage 를 남겨 누적(opening_spent)에 합친다
         run_dir = store.write_run(root, manifest, report.stored, usages, _summary_rows(report))
-    else:  # 저장할 사례가 없어도(전부 지원 안 함·중단) 사유를 남긴다
+    else:  # 지출도 저장할 사례도 없으면(전부 지원 안 함) 사유만 남긴다
         run_dir = root / options.run_id
         run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / REPORT_FILE).write_text(

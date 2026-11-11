@@ -107,3 +107,33 @@ def test_fake_runs_do_not_count_toward_the_project_total(mode):
 
     ledger = runner.default_ledger(mode)
     assert tuple(ledger.scopes) == (Scope.RUN,)
+
+
+def test_a_halted_run_with_no_finished_case_still_records_its_spend_for_the_cumulative_total(
+    tmp_path,
+):
+    """첫 사례의 두 번째 호출에서 멈춰 저장할 사례가 없어도, 이미 쓴 비용이 다음 실행의 누적에 합쳐져야 한다."""
+    from evals.agent_eval import store
+
+    found = None
+    for i, cap in enumerate(("0.0004", "0.0006", "0.0008", "0.001", "0.0012", "0.0015")):
+        root = tmp_path / f"r{i}"
+        report = run(legacy("b-total"), root, run_id="halt-1", ledger=_ledger(cap))
+        if report.halted and report.ledger.usages and not report.stored:
+            found = (root, report)
+            break
+    assert found, "호출 한 번은 하고 다음 호출 전에 멈추는 상한을 찾지 못했다"
+    root, report = found
+    spent = store.opening_spent(root, "other")
+    assert spent["project"] == report.ledger.total > 0  # 지출이 manifest 로 남았다
+    manifest = json.loads((report.run_dir / "manifest.json").read_text("utf-8"))
+    assert manifest["calls"] == len(report.ledger.usages) and manifest["cases"] == 0
+    assert (report.run_dir / "usage.jsonl").is_file() and (
+        report.run_dir / "runner_report.json"
+    ).is_file()
+
+
+def test_a_run_with_no_spend_and_nothing_to_store_leaves_only_the_runner_report(tmp_path):
+    report = run(legacy("b-total"), tmp_path, ledger=_ledger("0.0001"))  # 첫 호출 전에 멈춘다
+    assert not report.ledger.usages
+    assert [p.name for p in report.run_dir.iterdir()] == ["runner_report.json"]

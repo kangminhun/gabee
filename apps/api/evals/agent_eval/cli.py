@@ -320,7 +320,14 @@ def _execute(args: argparse.Namespace, plan: Plan, out: Callable[[str], None]) -
             return REFUSED
     exit_code = OK
     commit, phash = _git_commit(), _prompt_hash()
+    command_spent = Decimal(0)  # 이 명령에서 앞선 분할이 쓴 금액(승인 금액은 명령 전체에서 하나다)
     for split in plan.splits:
+        approve = plan.approve
+        if mode == "real" and approve is not None:
+            approve = approve - command_spent
+            if approve <= 0:
+                out(f"중단: 승인 금액을 앞선 분할이 다 써서 {split} 은 실행하지 않는다")
+                return max(exit_code, HALTED)
         run_id = plan.run_id if len(plan.splits) == 1 else f"{plan.run_id}-{split}"
         spent = store.opening_spent(results, args.stage) if mode == "real" else None
         opening = (
@@ -332,7 +339,7 @@ def _execute(args: argparse.Namespace, plan: Plan, out: Callable[[str], None]) -
             if spent
             else None
         )
-        ledger = runner.default_ledger(mode, plan.approve, opening, args.stage)
+        ledger = runner.default_ledger(mode, approve, opening, args.stage)
         options = runner.RunOptions(
             run_id=run_id,
             repeats=plan.repeat,
@@ -340,7 +347,7 @@ def _execute(args: argparse.Namespace, plan: Plan, out: Callable[[str], None]) -
             stage=args.stage,
             model=args.model,
             purpose=args.purpose,
-            approved_usd=plan.approve,
+            approved_usd=approve,
             results_root=results,
             git_commit=commit,
             prompt_hash=phash,
@@ -360,13 +367,14 @@ def _execute(args: argparse.Namespace, plan: Plan, out: Callable[[str], None]) -
         except UnsafeEnvironment as e:
             out(f"거부(허용하지 않은 환경): {e}")
             return UNSAFE
+        command_spent += report.ledger.total if report.ledger is not None else Decimal(0)
         for line in report.summary_lines():
             out(line)
         if report.run_dir:
             out(f"  결과 폴더: {report.run_dir}")
         if report.halted:
-            exit_code = max(exit_code, HALTED)
-        elif not report.all_counted_passed:
+            return max(exit_code, HALTED)  # 예산 중단 뒤에는 남은 분할도 실행하지 않는다
+        if not report.all_counted_passed:
             exit_code = max(exit_code, FAILED)
     return exit_code
 
