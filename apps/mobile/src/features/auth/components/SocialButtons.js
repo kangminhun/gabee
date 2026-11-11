@@ -7,7 +7,8 @@ import { Platform } from "react-native";
 import { apiUrl } from "@/shared/api/client";
 import Button from "@/shared/components/Button";
 
-import { enabledProviders, KAKAO_APP_RETURN_URL, KAKAO_RELAY_PATH, kakaoRedirectUri, socialConfig } from "../social";
+import { kakaoReturnBus } from "../kakaoReturn";
+import { acceptKakaoReturn, enabledProviders, KAKAO_APP_RETURN_URL, KAKAO_RELAY_PATH, KAKAO_RETURN_WAIT_MS, kakaoRedirectUri, socialConfig } from "../social";
 
 // 시스템 브라우저에서 돌아온 로그인 결과를 앱이 이어받는다(웹에서 꼭 필요하다).
 WebBrowser.maybeCompleteAuthSession();
@@ -43,6 +44,8 @@ function GoogleButton({ onToken, disabled }) {
 function KakaoButton({ onToken, disabled }) {
   const clientId = socialConfig().kakao.restApiKey;
   const appReturnUrl = Platform.OS === "web" ? makeRedirectUri({ scheme: "gabee", path: "kakao" }) : KAKAO_APP_RETURN_URL; // 모바일은 서버가 넘겨 주는 주소로 고정(Expo Go 는 주소가 달라 시험할 수 없다)
+  const pendingUntil = useRef(0); // 카카오톡 앱에서 돌아온 코드를 이 시각까지 기다린다(0 이면 로그인 중이 아님)
+  const handledCode = useRef(null); // 이미 교환한 코드(인증 창 결과와 복귀 주소로 같은 코드가 두 번 와도 한 번만 쓴다)
   const busy = useRef(false); // 인증 창이 열려 있는 동안 다시 누르지 못하게(promptAsync 와 달리 직접 여는 쪽에는 잠금이 없다)
   const redirectUri = kakaoRedirectUri({ platform: Platform.OS, appReturnUrl, relayUrl: apiUrl(KAKAO_RELAY_PATH) });
   const [request, response, promptAsync] = useAuthRequest({ clientId, redirectUri, usePKCE: true, scopes: KAKAO_SCOPES }, KAKAO);
@@ -52,6 +55,9 @@ function KakaoButton({ onToken, disabled }) {
       if (res?.type === "error") onToken("kakao", null);
       return;
     }
+    if (res.params.code === handledCode.current) return;
+    handledCode.current = res.params.code;
+    pendingUntil.current = 0;
     exchangeCodeAsync({ clientId, code: res.params.code, redirectUri, extraParams: { code_verifier: request.codeVerifier } }, KAKAO)
       .then((tokens) => onToken("kakao", tokens.accessToken))
       .catch(() => onToken("kakao", null));
@@ -59,6 +65,21 @@ function KakaoButton({ onToken, disabled }) {
   useEffect(() => {
     finish(response);
   }, [response]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 카카오톡 앱으로 로그인하면 인증 창은 "닫힘"으로 끝나고 코드는 앱 주소(gabee://kakao)로만 들어온다: 그 값을 이어받는다
+  useEffect(
+    () =>
+      kakaoReturnBus.subscribe((params) => {
+        const accepted = acceptKakaoReturn({ params, expectedState: request?.state, pendingUntil: pendingUntil.current, now: Date.now(), handledCode: handledCode.current });
+        if (!accepted) return;
+        if (accepted.error) {
+          pendingUntil.current = 0;
+          onToken("kakao", null);
+          return;
+        }
+        finish({ type: "success", params: { code: accepted.code } });
+      }),
+    [request] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const press = async () => {
     if (Platform.OS === "web") {
       promptAsync();
@@ -67,6 +88,7 @@ function KakaoButton({ onToken, disabled }) {
     // 모바일: 인증 창은 https 중계 주소(redirectUri)로 돌아오지만, 앱은 서버가 넘겨 주는 앱 주소로 돌아오기를 기다린다
     if (busy.current) return;
     busy.current = true;
+    pendingUntil.current = Date.now() + KAKAO_RETURN_WAIT_MS;
     try {
       const result = await WebBrowser.openAuthSessionAsync(request.url, appReturnUrl);
       if (result.type === "success") finish(request.parseReturnUrl(result.url));
