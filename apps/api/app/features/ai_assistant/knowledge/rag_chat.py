@@ -578,6 +578,7 @@ def ask(
                 question
             )  # 쓰기 요청은 탭 에이전트로 가야 한다(검색이 영수증을 끌어와 값을 채우지 않게)
             and _documents_likely(db, group_id, question),
+            stage="main",  # 평가 관찰용 단계 이름(평가가 꺼져 있으면 아무 일도 하지 않는다)
         )
         tool_graph.run_graph(run, to_langchain_messages(build_messages(question, history)))
     except (httpx.HTTPError, ValueError, KeyError):
