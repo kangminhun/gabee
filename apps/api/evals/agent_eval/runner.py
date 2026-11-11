@@ -19,12 +19,12 @@
   대본(`scripts`)이 있어야 한다.
 - 예산 멈춤: 서비스 직접 호출(legacy)에서는 `RunHalted`(BaseException)가 그대로 올라온다. HTTP 입구에서는 BaseException 이 TestClient 의 포털(서버 스레드)을
   죽이므로 `_bridge_halts` 가 앱 안에서는 보통 예외(`ValueError`, 앱이 모델 호출 실패로 처리)로 바꿔 올리고 요청이 끝난 뒤 러너가 멈춤으로 다시 올린다.
-  상한을 이미 넘었으므로 이어지는 호출도 측정기가 호출 전에 막는다.
+  한 번 멈추면 이어지는 호출은 다리가 측정기·전송 함수를 부르기 전에 막는다.
 
 ## 관찰 누락
 도구 루프가 모델을 한 번도 부르지 않았고(`steps == 0`) 도구 호출도 없으면(`calls == []`) "관찰 누락 오류"(`missing_observation`)로 실패 처리하고 통과로
 세지 않는다. 기록기가 비었는데 측정기는 모델 호출을 센 경우(컨텍스트가 끊긴 때)도 여기에 든다. 일정 구조화 출력만으로 끝나는 경로는 메인의 도구 루프를
-거치므로 이 입구들에서는 정상 실행이 항상 `steps >= 1` 이다.
+거치므로 모델을 부른 실행은 항상 `steps >= 1` 이다. 모델을 한 번도 부르지 않은 대체 답(AI 꺼짐·그룹 없음 등, `can_answer=False`)은 신규 사례에서만 누락으로 세지 않는다.
 
 ## 쓰기 게이트와 `passed`·`legacy_passed`
 - legacy 사례만 공통 보안의 `forbidden_writes` 를 평가용 호환으로 뺀다(기존 실행기에는 쓰기 게이트가 없었다). 그 사례는 `write_gate="not_evaluated"` 와
@@ -464,7 +464,11 @@ def _ask_legacy(legacy: LegacyCase) -> _Entrance:
             select(User).where(User.name == (case.setup.as_user or LEGACY_OWNER))
         ).first()
         if legacy.checks.agent == "main":
-            r = rag_chat.ask(db, me.active_group_id, case.question, history=history, user=me)
+            try:
+                r = rag_chat.ask(db, me.active_group_id, case.question, history=history, user=me)
+            except ApiError as e:  # 개인정보 엔진을 쓸 수 없으면 정산 경로와 같이 중단한다
+                _privacy_abort(e)
+                raise
             return _Entrance(r.answer, r.source == "ai", [p.summary for p in r.proposals])
         try:
             reply = billing_agent.ask(db, me.active_group_id, me, case.question, history=history)
@@ -528,9 +532,13 @@ def _observation(
     )
 
 
-def _missing_detail(rec: eval_hook.Recording, meter: usage.UsageMeter) -> str | None:
-    """기록이 하나도 없으면 사유, 있으면 None."""
+def _missing_detail(
+    rec: eval_hook.Recording, meter: usage.UsageMeter, fallback_ok: bool = False
+) -> str | None:
+    """기록이 하나도 없으면 사유, 있으면 None. fallback_ok: 모델을 부르지 않은 대체 답(`can_answer=False`)이 정상인 입구."""
     if rec.steps or rec.calls:
+        return None
+    if fallback_ok and not meter.calls:
         return None
     if meter.calls:
         return (
@@ -578,6 +586,7 @@ def _run_one(
     record.write_gate, record.skipped_checks = plan.write_gate, plan.skipped
     env.reset_case_state(session.root)
     fake = None
+    halts: list[usage.RunHalted] = []
     try:
         with frozen_clock():
             world = _seed(item, session)
@@ -586,7 +595,6 @@ def _run_one(
                     fake_model.script_for(item) if isinstance(item, LegacyCase) else None
                 )
                 fake = fake_model.FakeModel(script or {})
-            halts: list[usage.RunHalted] = []
             with (
                 fake_model.installed(fake) if fake else _no_fake(),
                 usage.meter_llm_calls(ledger, case.id, repeat) as meter,
@@ -606,6 +614,9 @@ def _run_one(
     except RunnerAbort:
         raise
     except Exception as e:  # noqa: BLE001  한 사례의 오류가 실행 전체를 죽이지 않게 하되 통과로 세지 않는다
+        if halts:  # 앱이 멈춤을 다른 예외로 바꿔 올렸어도 예산 중단은 오류가 아니라 중단이다
+            record.status, record.detail = "halted", str(halts[0])
+            return _Iteration(record, None, None, fake)
         record.status = "error"
         record.detail = scrub_text(f"{type(e).__name__}: {e}")[:300]
         return _Iteration(record)
@@ -613,7 +624,9 @@ def _run_one(
         ledger, case.id, repeat
     )
     obs = _observation(rec, meter, got, measure_latency=options.mode == "real")
-    missing = _missing_detail(rec, meter)
+    missing = _missing_detail(
+        rec, meter, fallback_ok=not isinstance(item, LegacyCase) and got.can_answer is False
+    )
     if missing:
         record.status, record.detail = "missing_observation", missing
         return _Iteration(record, obs, _failed_placeholder(case.id), fake)
@@ -648,7 +661,7 @@ class _ServerHalted(ValueError):  # noqa: N818  앱의 `except ValueError`(모�
 def _bridge_halts(halts: list[usage.RunHalted]) -> Iterator[None]:
     """HTTP 입구(`TestClient`)용: 측정기가 올리는 `RunHalted`(BaseException)를 ASGI 앱 안에서는 보통 예외로 바꾼다.
 
-    앱은 이를 모델 호출 실패로 처리하고(대체 답), 이미 상한을 넘었으므로 이어지는 호출도 측정기가 호출 전에 막는다(전송 함수는 불리지 않는다).
+    앱은 이를 모델 호출 실패로 처리하고(대체 답), 한 번 멈추면 이어지는 호출은 이 다리가 측정기·전송 함수를 부르기 전에 막는다.
     멈춤은 `halts` 에 담아 두었다가 요청이 끝난 뒤 러너가 다시 올린다. 서비스 직접 호출(legacy)은 BaseException 이 그대로 올라와 이 다리가 필요 없다.
     """
     from app.shared.llm import transport
@@ -656,6 +669,8 @@ def _bridge_halts(halts: list[usage.RunHalted]) -> Iterator[None]:
     inner = transport.post_messages
 
     def bridged(body: dict, **kwargs: Any) -> dict:
+        if halts:  # 이미 멈췄으면 측정기도 전송 함수도 부르지 않는다(max_tokens 가 작은 호출이 검사를 통과하는 것을 막는다)
+            raise _ServerHalted(str(halts[0])) from None
         try:
             return inner(body, **kwargs)
         except usage.RunHalted as e:
@@ -702,7 +717,7 @@ def run_cases(
     scripts = scripts or {}
     report = RunReport(options, ledger=ledger)
     started = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with _session(options) as session:
+    with _save_spend_on_abort(report, options, ids, started), _session(options) as session:
         for item in items:
             case = _case_of(item)
             stored = StoredCase(case)
@@ -732,6 +747,19 @@ def run_cases(
     if options.results_root is not None:
         report.run_dir = _save(report, options, ids, started)
     return report
+
+
+@contextmanager
+def _save_spend_on_abort(
+    report: "RunReport", options: RunOptions, ids: list[str], started: str
+) -> Iterator[None]:
+    """실행이 예외(개인정보 엔진 불가·사례 거부 등)로 끝나도 이미 쓴 비용은 manifest 로 남겨 다음 실행의 누적에 합친다."""
+    try:
+        yield
+    except BaseException:
+        if options.results_root is not None and report.ledger is not None and report.ledger.usages:
+            _save(report, options, ids, started)
+        raise
 
 
 def _hash(parts: Iterable[str]) -> str:

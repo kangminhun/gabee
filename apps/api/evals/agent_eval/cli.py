@@ -10,7 +10,7 @@
 분할(`--split legacy|dev|val|test|all`)
 - legacy: 기존 52건(`adapter`). dev·val: `--dev-file`·`--val-file`(사례 JSON 목록). 사례 파일이 없으면 시작하지 않는다.
 - val: `--purpose`(baseline|final|candidate)와 `--run-id` 가 있어야 한다. test: 추가로 `--split-file`·`--candidate`(git 해시)가 필요하고 `runs_guard` 가 이력 파일을
-  읽기 전에 예약한다(목적마다 한 번뿐). 예약을 소모하지 않도록 test 는 `--real` 로만 돌리고(`--fake`·`--dry-run` 거부), 추정은 사례 개수만 센다.
+  읽기 전에 예약한다(목적마다 한 번뿐). 예약을 소모하지 않도록 test 는 `--real` 로만 돌리고(`--fake` 거부, `--dry-run` 은 허용하되 예약하지 않고 사례 개수만 센다).
 - all: 모든 분할(legacy·dev·val·test)을 분할별 실행(`<run-id>-<분할>`)으로 돌린다. val·test 조건을 모두 충족해야 한다.
 - `--case` 로 사례를 고르는 것은 legacy·dev 만 된다(val·test 는 분할 전체를 한 번에 예약한다).
 
@@ -220,7 +220,7 @@ def prepare_environment(real: bool) -> tuple[Path | None, Callable[[], None]]:
     """앱을 불러오기 전에 임시 DB·폴더·안전한 환경변수를 정한다. 돌려주는 것: (정리할 임시 폴더, 정리 함수).
 
     이미 앱을 불러왔으면(시험) 설정이 가리키는 곳을 그대로 두고 `env.check_process_boundary` 가 막게 한다.
-    `.env` 를 읽지 않는다(환경변수가 `.env` 보다 우선하므로 외부로 나가는 설정은 여기서 비워 덮는다).
+    `.env` 를 이 함수가 직접 읽지는 않지만 `Settings` 가 읽을 수 있다(환경변수가 `.env` 보다 우선하므로 외부로 나가는 설정은 여기서 비워 덮고, 남은 경로는 `env.check_process_boundary` 가 막는다).
     """
     if "app.shared.config" in sys.modules:
         return None, lambda: None
