@@ -41,6 +41,12 @@
   - `schedule_outcome.py`(평가 쪽, 운영 코드 무변경): 일정 응답으로 쓰기 요청의 결과를 `done`·`clarified`·`declined`·`gave_up`·`error` 로 가려 관찰 기록에 반영한다. 정상 되묻기와 올바른 거절은 실패도 쓰기도 아니라서 호출을 기록에서 빼고, 포기와 실행 오류만 `is_error` 로 표시한다. 대체된(need_wider) 앞선 분류는 항상 뺀다. 카드 없이 글만 돌려주는 성공(습관 체크 등)이 있어 거절은 알려진 문구 목록(`REFUSAL_TEXTS`)으로만 판정하고 모르는 글은 `done`(쓰기가 일어난 것으로 보수적으로)으로 센다.
   - `usage.py`(평가 쪽): `transport.post_messages` 를 감싸 일정 분류를 포함한 Anthropic 호출의 횟수·토큰을 세고, `ledger` 를 주면 호출 직전에 최악 비용을 확인하고 끝나는 즉시 기록장에 더해 한 사례 안의 호출도 누적해서 상한을 지킨다. 상한 초과·단가 없는 모델은 앱의 `except` 가 삼키지 못하는 `RunHalted`(BaseException)로 멈춘다. 입력 토큰은 한글 글자당 1토큰과 숨은 프롬프트 여유 1500토큰으로 보수적으로 추정한다.
   - 시험: `test_stage_wiring.py`, `test_schedule_outcome.py`, `test_usage.py`.
+- 단계 상한 관찰 정정(별도 PR): #371 이 도구 루프에 "단계 상한에 닿으면 도구 없이 최종 답을 한 번 더 받는" 호출(`no_tools`)을 넣어 옛 판정(`step_limit_hit` = 답 없이 끊김)이 항상 거짓이 되었다. 두 사실을 따로 관찰한다.
+  - `step_limit_reached`: 실행이 단계 상한에 닿았다 — 상한 때문에 도구 없는 마지막 호출을 했거나, 답 없이 상한에서 끊겼거나(마지막 단계의 도구 호출 뒤 끝), 서버 도구 대기(`pause_turn`)로 끝났다. 마지막 단계에서 정상적으로 답한 경우는 아니다.
+  - `forced_final`: 상한 때문에 도구 없이 최종 답을 받았다(도달의 하위 사실: True 면 `step_limit_reached` 도 True). `tool_graph.Run.forced_final` 은 그 호출을 한 때만 True 이고 일반적인 도구 없는 답변은 아니다.
+  - 단계(stage)별로 따로 기록한다(`Recording.stage_limits`): 중첩 Agent 의 상한이 서로 섞이지 않고, 관찰 결과의 두 값은 어느 단계든 있으면 True 다. 평가 훅이 꺼져 있으면 아무것도 계산하지 않는다(`Run.forced_final` 한 칸만 늘었고 실행 흐름·모델 호출·도구 호출·응답은 그대로다).
+  - 채점 정책은 그대로다: 도달만으로 사례를 실패시키지 않고(`forced_final` 만으로도 마찬가지), 이미 실패한 사례의 원인으로만 `step_limit` 을 센다. 지표는 `step_limit_rate`(도달 비율)와 `forced_final_rate` 를 따로 내며 참고용이다. G 범주의 "거짓 답 금지"는 답·결과 기대로 판정한다.
+  - 하위 호환: 옛 이름 `step_limit_hit` 로 저장된 관찰 결과는 `Observation` 이 `step_limit_reached` 로 읽고(둘 다 있으면 새 이름이 이긴다), 읽기 전용 별칭 `step_limit_hit` 도 남겼다. 저장된 `trajectories.jsonl` 은 `store.read_trajectories` 가 옛 키를 새 키로 바꿔 읽는다. 새로 저장하는 결과는 새 키(`step_limit_reached`·`forced_final`)만 쓴다.
 
 ## 알려진 한계
 - 루프에서 후보를 만든 호출의 사용량도 같은 `loop_id` 실행 기록에 넣어야 `opening_spent` 의 루프·전체 합이 맞는다(호출하는 쪽 E8 이 지킨다). 저장 시험은 합성 값만 쓰고, 실제 실행 결과 저장은 E4 이후에 처음 쓰인다.
