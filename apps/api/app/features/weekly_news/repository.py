@@ -56,10 +56,15 @@ def claim(
         return row
     if row.status == "ok" or (row.status == "pending" and not is_stale(row, now, stale)):
         return None
-    old = row.status
+    old, seen = row.status, row.updated_at
     result = db.execute(
         update(MemberWeeklyNews)
-        .where(MemberWeeklyNews.id == row.id, MemberWeeklyNews.status == old)
+        .where(
+            MemberWeeklyNews.id == row.id,
+            MemberWeeklyNews.status == old,
+            # 오래된 pending 을 두 요청이 동시에 차지하지 못하게: 읽은 시점 그대로일 때만 가져온다
+            MemberWeeklyNews.updated_at == seen,
+        )
         .values(
             status="pending",
             body=None,

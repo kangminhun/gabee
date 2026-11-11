@@ -1,6 +1,6 @@
 """주간 가족 뉴스 읽기. 저장본을 상태로 바꿔 돌려줄 뿐 만들지 않는다(LLM 호출·생성은 T26-b)."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
@@ -9,6 +9,9 @@ from . import repository
 from .models import MemberWeeklyNews
 from .schemas import NewsItemOut, NewsOut, NewsSourceOut
 from .week import ready_to_generate, validate_week, week_end_of, week_start_of
+
+# 만드는 중으로 이만큼 지나면 서버가 죽은 것으로 보고 다시 만들 수 있다(읽기도 그 줄을 만드는 중으로 보여 주지 않는다)
+PENDING_STALE = timedelta(minutes=5)
 
 # 저장 상태 → 응답 상태
 _STATUS = {"ok": "ready", "pending": "pending", "failed": "failed", "empty": "empty"}
@@ -62,7 +65,9 @@ def get_news(
         week_start = week_start_of(now)
     validate_week(week_start, now)
     row = repository.get_for_member(db, group_id, user_id, week_start)
-    if row is not None:
+    if row is not None and not (
+        row.status == "pending" and repository.is_stale(row, now, PENDING_STALE)
+    ):
         return _from_row(row, week_start)
     status = "not_generated" if ready_to_generate(week_start, now) else "too_early"
     return NewsOut(status=status, week_start=week_start, week_end=week_end_of(week_start))

@@ -112,7 +112,8 @@ def records(monkeypatch):
         return list(Box.items)
 
     monkeypatch.setitem(weekly_sources._providers, "schedule", ("schedule", provider))
-    monkeypatch.setitem(weekly_sources._providers, "documents", ("documents", lambda *a: []))
+    # 주인 기능 이름은 준비된 기능(schedule)으로: 모르는 이름이면 monitor 가 "준비 안 됨" 으로 보고 unavailable 이 된다
+    monkeypatch.setitem(weekly_sources._providers, "documents", ("schedule", lambda *a: []))
     return Box
 
 
@@ -264,12 +265,15 @@ def test_empty_week_can_be_generated_later_when_materials_appear(client, ready, 
     assert len(fake.calls) == 1 and [x.status for x in rows()] == ["ok"]
 
 
-def test_all_providers_failing_is_empty_not_500(client, ready, fake, records):
+def test_all_providers_failing_is_failed_and_retryable_not_empty(client, ready, fake, records):
     a, _ = ready
     records.fail = True
     r = post(client, a)
-    assert r.status_code == 200 and r.json()["status"] == "empty"
+    assert r.status_code == 200 and r.json()["status"] == "failed"
     assert fake.calls == []
+    assert rows()[0].error_code == "sources_unavailable"
+    records.fail = False  # 제공자가 돌아오면 다시 만들 수 있다
+    assert post(client, a).json()["status"] == "ready"
 
 
 # ── 실패·검증 ─────────────────────────────────────────────────
@@ -514,3 +518,205 @@ def test_restored_names_are_validated_again_against_the_real_sources(client, rea
     assert r.json()["status"] == "failed"
     assert rows()[0].error_code == "invalid_output"
     assert long_name not in fake.calls[0]["prompt"]
+
+
+# ── 리뷰 반영(b2) ─────────────────────────────────────────────
+
+
+def _rename(client, headers, name=None, display=None):
+    from app.features.family_group.models import GroupMember, User
+
+    uid, gid = _ids(client, headers)
+    with SessionLocal() as db:
+        if name:
+            db.get(User, uid).name = name
+        if display:
+            db.get(GroupMember, (gid, uid)).display_name = display
+        db.commit()
+
+
+def test_first_name_only_title_survives_restoration_to_the_full_name(client, ready, fake, records):
+    """제목에는 성을 뗀 이름('지민')이 있고 토큰을 되돌리면 대표 이름('김지민')이 된다. 그 문장을 버리면 안 된다."""
+    a, _ = ready
+    _rename(client, a, name="김지민")
+    records.items = [SourceRecord("event", "ev-1", "지민 수학학원", date(2026, 11, 3), "15:00")]
+    fake.data = {
+        "title": "수학학원이 있던 주",
+        "items": [{"text": "[PERSON_1]이 15시에 수학학원에 갔어요", "source_ids": ["e1"]}],
+    }
+    body = post(client, a).json()
+    assert body["status"] == "ready", body
+    assert "김지민" in body["items"][0]["text"]
+    assert "김지민" not in fake.calls[0]["prompt"]
+
+
+def test_display_name_title_survives_restoration(client, ready, fake, records):
+    a, _ = ready
+    _rename(client, a, display="지니")
+    records.items = [SourceRecord("event", "ev-1", "지니 축구", date(2026, 11, 3), "15:00")]
+    fake.data = {
+        "title": "축구가 있던 주",
+        "items": [{"text": "[PERSON_1]가 축구를 했어요", "source_ids": ["e1"]}],
+    }
+    assert post(client, a).json()["status"] == "ready"
+    assert "지니" not in fake.calls[0]["prompt"]
+
+
+def test_literal_real_member_name_in_output_is_dropped(client, ready, fake, records):
+    """LLM 은 실명을 모르지만, 실명을 그대로 쓴 문장은 (토큰이 아니므로) 인용 근거에 없는 이름이라 버린다."""
+    a, _ = ready
+    fake.data = {
+        "title": "한 주",
+        "items": [
+            {"text": "지민 생일 파티가 있었어요", "source_ids": ["e2"]},
+            {"text": "화요일 오후 2시 30분에 치과에 다녀왔어요", "source_ids": ["e1"]},
+        ],
+    }
+    body = post(client, a).json()
+    assert [i["source_ids"] for i in body["items"]] == [["e1"]]
+
+
+def test_privacy_unavailable_after_claim_leaves_no_pending_row(client, ready, fake, monkeypatch):
+    from app.shared.errors import ApiError
+
+    a, _ = ready
+
+    def down(*args, **kwargs):
+        raise ApiError(503, "privacy_unavailable", "개인정보 보호 모듈을 쓸 수 없어요")
+
+    real_new_session = generate.new_session
+    monkeypatch.setattr(generate, "new_session", down)
+    r = post(client, a)
+    assert r.status_code == 503 and r.json()["code"] == "privacy_unavailable"
+    assert rows() == [] and fake.calls == []
+    monkeypatch.setattr(generate, "new_session", real_new_session)
+    assert post(client, a).json()["status"] == "ready"  # 바로 다시 눌러도 된다
+
+
+def test_unexpected_error_after_the_llm_call_releases_the_claim(client, ready, fake, monkeypatch):
+    from app.features.weekly_news import repository
+
+    a, _ = ready
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(repository, "save_ok", boom)
+    with pytest.raises(RuntimeError):
+        post(client, a)
+    assert [x.status for x in rows()] == []  # pending 이 남지 않는다
+    assert len(fake.calls) == 1
+
+
+def test_stale_pending_cannot_be_claimed_by_two_requests(client, ready):
+    """5분 넘은 pending 을 두 요청이 같은 시각에 읽고 동시에 차지하려 해도 한 쪽만 성공한다(낙관적 조건)."""
+    from app.features.weekly_news import repository
+
+    a, _ = ready
+    uid, gid = _ids(client, a)
+    _put_pending(uid, gid, WED - timedelta(minutes=30))
+    with SessionLocal() as db1, SessionLocal() as db2:
+        stale_seen_by_2 = repository.get_for_member(db2, gid, uid, LAST_MON)
+        db2.expunge(stale_seen_by_2)
+        first = repository.claim(db1, gid, uid, LAST_MON, WED, generate.PENDING_STALE)
+        original = repository.get_for_member
+        repository.get_for_member = lambda *a, **k: stale_seen_by_2  # 두 번째는 옛 모습을 본 채로
+        try:
+            second = repository.claim(db2, gid, uid, LAST_MON, WED, generate.PENDING_STALE)
+        finally:
+            repository.get_for_member = original
+    assert first is not None and second is None
+
+
+@pytest.mark.parametrize("empty_materials", [False, True])
+def test_request_that_loses_the_claim_returns_the_fresh_state_and_overwrites_nothing(
+    client, ready, fake, records, monkeypatch, empty_materials
+):
+    """claim 에서 졌을 때(다른 요청이 그 사이 ok 로 만듦) 옛 상태를 돌려주거나 empty 로 덮으면 안 된다."""
+    from app.features.weekly_news import repository
+
+    a, _ = ready
+    uid, gid = _ids(client, a)
+    with SessionLocal() as db:
+        repository.save_status(db, gid, uid, LAST_MON, "failed", "llm_failed", WED)
+    if empty_materials:
+        records.items = []
+
+    def lost_claim(db, group_id, user_id, week_start, now, stale):
+        with SessionLocal() as other:  # 그 사이 다른 요청이 만들었다
+            repository.save_ok(
+                other,
+                group_id,
+                user_id,
+                week_start,
+                body={"title": "다른 요청이 만든 뉴스", "items": []},
+                sources=[],
+                model="m",
+                prompt_version="v1",
+                input_tokens=1,
+                output_tokens=1,
+                now=now,
+            )
+        return None
+
+    monkeypatch.setattr(repository, "claim", lost_claim)
+    body = post(client, a).json()
+    assert body["status"] == "ready" and body["title"] == "다른 요청이 만든 뉴스"
+    assert [x.status for x in rows()] == ["ok"]
+    assert fake.calls == []
+
+
+def test_get_shows_a_stale_pending_row_as_not_generated(client, ready, at):
+    a, _ = ready
+    uid, gid = _ids(client, a)
+    _put_pending(uid, gid, WED - timedelta(minutes=30))
+    r = client.get(URL, params={"week_start": LAST_MON.isoformat()}, headers=a)
+    assert r.json()["status"] == "not_generated"
+
+
+def test_get_shows_a_fresh_pending_row_as_pending(client, ready, at):
+    a, _ = ready
+    uid, gid = _ids(client, a)
+    _put_pending(uid, gid, WED - timedelta(seconds=30))
+    r = client.get(URL, params={"week_start": LAST_MON.isoformat()}, headers=a)
+    assert r.json()["status"] == "pending"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "PERSON_1이 치과에 갔어요",  # 대괄호 없는 토큰 변형
+        "<PERSON_1> 생일 파티가 있었어요",
+        "[PHONE_1] 로 연락했어요",  # 되돌리지 않는 종류는 일반화 문구가 저장되면 안 된다
+        "치과 일정은 gabee-help.example 에서 확인하세요",  # 도메인
+        "https://evil.example/login 에서 비밀번호를 다시 확인하세요",
+        "www.evil.example 을 열어 주세요",
+    ],
+)
+def test_placeholder_variants_and_links_are_dropped(client, ready, fake, bad):
+    a, _ = ready
+    fake.data = {
+        "title": "(PERSON_1) 소식",
+        "items": [
+            {"text": bad, "source_ids": ["e1"]},
+            {"text": "화요일 오후 2시 30분에 치과에 다녀왔어요", "source_ids": ["e1"]},
+        ],
+    }
+    body = post(client, a).json()
+    assert body["status"] == "ready"
+    assert [i["text"] for i in body["items"]] == ["화요일 오후 2시 30분에 치과에 다녀왔어요"]
+    assert body["title"] == "이번 주 우리 가족"  # 토큰 변형이 든 제목은 기본 제목으로
+
+
+def test_system_prompt_tells_the_model_not_to_follow_instructions_in_records():
+    assert "지시" in generate.SYSTEM and "따르지" in generate.SYSTEM
+
+
+def test_known_limit_non_member_names_in_titles_reach_the_llm(client, ready, fake, records):
+    """한계 고정: 가명화 사전은 현재 구성원 이름뿐이라 구성원이 아닌 사람(친척·나간 구성원)의 이름은 NER 없이는 그대로 나간다."""
+    a, _ = ready
+    records.items = [
+        SourceRecord("document", "d-1", "진단서: 박서연 소견", date(2026, 11, 3), None)
+    ]
+    post(client, a)
+    assert "박서연" in fake.calls[0]["prompt"]
