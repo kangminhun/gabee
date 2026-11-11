@@ -12,12 +12,20 @@
 export function createKakaoReturnBus() {
   const listeners = new Set();
   return {
-    /** 구독한다. 돌려주는 함수를 부르면 해제된다. */
+    /**
+     * 구독한다. 돌려주는 함수를 부르면 해제된다.
+     * @param {(params: Record<string, unknown>) => void} listener
+     * @returns {() => void} 구독 해제 함수
+     */
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    /** 구독자 모두에게 알린다. 한 구독자가 오류를 내도 나머지는 받는다. */
+    /**
+     * 구독자 모두에게 알린다. 한 구독자가 오류를 내도 나머지는 받는다.
+     * @param {Record<string, unknown>} params 복귀 주소의 검색 값(code, state, error 등)
+     * @returns {void}
+     */
     publish(params) {
       for (const listener of [...listeners]) {
         try {

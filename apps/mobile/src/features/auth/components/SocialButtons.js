@@ -52,7 +52,10 @@ function KakaoButton({ onToken, disabled }) {
   /** 시스템 브라우저에서 돌아온 결과(성공이면 코드)를 액세스 토큰으로 바꿔 넘긴다. 취소는 그냥 둔다. */
   const finish = (res) => {
     if (res?.type !== "success") {
-      if (res?.type === "error") onToken("kakao", null);
+      if (res?.type === "error") {
+        pendingUntil.current = 0; // 같은 실패를 복귀 주소로 한 번 더 알리지 않는다
+        onToken("kakao", null);
+      }
       return;
     }
     if (res.params.code === handledCode.current) return;
@@ -65,20 +68,26 @@ function KakaoButton({ onToken, disabled }) {
   useEffect(() => {
     finish(response);
   }, [response]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 구독은 한 번만 하고, 값은 매 렌더에 맞춘 최신 것을 읽는다(옛 렌더의 onToken 을 붙잡으면 소셜 계정 연동 화면의 비밀번호 같은 상태가 낡는다)
+  const latest = useRef({ finish, onToken, state: request?.state });
+  useEffect(() => {
+    latest.current = { finish, onToken, state: request?.state };
+  });
   // 카카오톡 앱으로 로그인하면 인증 창은 "닫힘"으로 끝나고 코드는 앱 주소(gabee://kakao)로만 들어온다: 그 값을 이어받는다
   useEffect(
     () =>
       kakaoReturnBus.subscribe((params) => {
-        const accepted = acceptKakaoReturn({ params, expectedState: request?.state, pendingUntil: pendingUntil.current, now: Date.now(), handledCode: handledCode.current });
+        const { finish: finishNow, onToken: onTokenNow, state } = latest.current;
+        const accepted = acceptKakaoReturn({ params, expectedState: state, pendingUntil: pendingUntil.current, now: Date.now(), handledCode: handledCode.current });
         if (!accepted) return;
         if (accepted.error) {
           pendingUntil.current = 0;
-          onToken("kakao", null);
+          onTokenNow("kakao", null);
           return;
         }
-        finish({ type: "success", params: { code: accepted.code } });
+        finishNow({ type: "success", params: { code: accepted.code } });
       }),
-    [request] // eslint-disable-line react-hooks/exhaustive-deps
+    []
   );
   const press = async () => {
     if (Platform.OS === "web") {
