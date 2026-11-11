@@ -3,7 +3,7 @@
 `TOOL_SPECS` 는 LLM 에 함수 목록으로 넘기는 정의(이름·설명·입력 모양)이고, 각 함수는 LLM 이 그대로 읽을 수
 있는 dict 를 돌려준다. 근거 글에는 출처 경로와 쪽 번호를 붙이고, 읽지 못한 부분이 있으면 알려 준다."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,8 @@ TOOL_SPECS = [
         "name": "search_knowledge",
         "description": "가족이 올려 둔 문서·사진 기록(고지서, 영수증, 병원 내역, 증명서 등)에서 질문과 관련된 기록을 찾는다. "
         "올려 둔 문서의 내용이 필요할 때만 부른다. 가계 장부 지출, 돌봄 기록, 일정, 채팅 대화는 여기에 없다. "
-        "특정 가족의 기록만 보려면 member 에 그 가족의 이름이나 별칭을 넣는다. 결과의 family 는 그 기록에 나오는 가족이다.",
+        "특정 가족의 기록만 보려면 member 에 그 가족의 이름이나 별칭을 넣는다. 결과의 family 는 그 기록에 나오는 가족이고, "
+        "uploaded_on·uploaded_by 는 올린 날과 올린 사람이다.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -240,6 +241,14 @@ def _uploaded_filter(
             f"올린 날 범위가 올바르지 않아요: {exc} YYYY-MM-DD 로 다시 넣어 주세요.",
             None,
         )
+    if uploaded_by is not None and not isinstance(uploaded_by, str):
+        return (
+            None,
+            None,
+            None,
+            "올린 사람은 가족 구성원의 이름이나 별칭 글자로 넣어 주세요.",
+            None,
+        )
     if not (uploaded_by and uploaded_by.strip()):
         return start, end, None, None, None
     ids = family_names.match_member(members, uploaded_by)
@@ -270,11 +279,9 @@ def _upload_info(item, names: dict[str, str]) -> dict:
     created = item.created_at
     if created is not None and created.tzinfo is None:
         created = created.replace(tzinfo=UTC)  # SQLite 는 시간대를 잃는다(UTC 로 저장됨)
-    uploaded_on = (
-        (created + timedelta(hours=settings.ai_day_utc_offset_hours)).date().isoformat()
-        if created
-        else None
-    )
+    # 시간대를 명시해 바꾼다(PostgreSQL 은 세션 시간대 기준의 값을 줄 수 있어 UTC 라고 가정하면 하루가 밀린다)
+    day_zone = timezone(timedelta(hours=settings.ai_day_utc_offset_hours))
+    uploaded_on = created.astimezone(day_zone).date().isoformat() if created else None
     return {
         "uploaded_on": uploaded_on,
         "uploaded_by": names.get(item.created_by),

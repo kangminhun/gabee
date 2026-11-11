@@ -170,3 +170,59 @@ def test_main_chat_tool_runner_passes_the_new_filters(client, family):
         assert _ids(found) == {ids["new_b"]}
         listed = rag_chat._run_tool(db, gid, "list_items", {"uploaded_from": "2026-11-06"})
         assert {i["item_id"] for i in listed["items"]} == {ids["new_b"]}
+
+
+def test_non_string_uploader_is_reported_not_a_crash(client, family):
+    """모델이 문자열이 아닌 값을 넘겨도 500 이 아니라 안내로 돌려준다."""
+    gid, _ = _seed(client, family)
+    with SessionLocal() as db:
+        for bad in (["엄마"], 1, {"name": "수진"}):
+            found = tools.search_knowledge(db, gid, "준비물 안내", uploaded_by=bad)
+            assert found["results"] == [] and "올린 사람" in found["note"]
+            listed = tools.list_items(db, gid, uploaded_by=bad)
+            assert listed["items"] == [] and "올린 사람" in listed["note"]
+
+
+def test_kst_day_boundaries_for_filter_and_displayed_date(client, family):
+    a, _, group = family
+    gid = group["id"]
+    in_early = _add(client, a, "KST 11월 1일 새벽", "2026-10-31T15:30:00+00:00")
+    out_before = _add(client, a, "KST 10월 31일 밤", "2026-10-31T14:59:00+00:00")
+    in_late = _add(client, a, "KST 11월 30일 밤", "2026-11-30T14:59:00+00:00")
+    out_after = _add(client, a, "KST 12월 1일 0시", "2026-11-30T15:00:00+00:00")
+    with SessionLocal() as db:
+        got = tools.list_items(
+            db, gid, limit=50, uploaded_from="2026-11-01", uploaded_to="2026-11-30"
+        )
+        by_id = {i["item_id"]: i for i in got["items"]}
+        assert set(by_id) == {in_early, in_late}
+        assert by_id[in_early]["uploaded_on"] == "2026-11-01"
+        assert by_id[in_late]["uploaded_on"] == "2026-11-30"
+        assert out_before not in by_id and out_after not in by_id
+        found = tools.search_knowledge(
+            db, gid, "준비물 안내", top_k=10, uploaded_from="2026-11-01", uploaded_to="2026-11-30"
+        )
+        assert _ids(found) == {in_early, in_late}
+
+
+def test_uploaded_on_does_not_depend_on_the_database_session_timezone():
+    """PostgreSQL 은 timestamptz 를 세션 시간대로 돌려준다. 오프셋이 +09:00 인 값도 한국 날짜로 같다."""
+    from datetime import timedelta, timezone
+    from types import SimpleNamespace
+
+    seoul = timezone(timedelta(hours=9))
+    item = SimpleNamespace(
+        created_at=datetime(2026, 11, 5, 20, 0, tzinfo=seoul),  # = 2026-11-05 11:00 UTC
+        created_by="u1",
+        source_attachment_id=None,
+    )
+    assert tools._upload_info(item, {"u1": "지민"})["uploaded_on"] == "2026-11-05"
+
+
+def test_start_after_end_gives_a_note(client, family):
+    gid, _ = _seed(client, family)
+    with SessionLocal() as db:
+        found = tools.search_knowledge(
+            db, gid, "준비물 안내", uploaded_from="2026-11-30", uploaded_to="2026-11-01"
+        )
+        assert found["results"] == [] and "올린 날" in found["note"]
