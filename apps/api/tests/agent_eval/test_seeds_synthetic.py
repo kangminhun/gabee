@@ -67,3 +67,23 @@ def test_no_declared_text_contains_an_email_url_or_long_digit_run_outside_the_ma
     for text in data.all_texts():
         cleaned = text.replace(data.PHONE_AB, "").replace(data.ACCOUNT_AC, "")
         assert not suspicious.search(cleaned), text
+
+
+def test_the_rule_based_detector_cannot_find_undeclared_real_looking_names_so_it_is_only_a_secondary_signal():
+    """사전에 없는 이름은 규칙 기반 탐지기(NER 꺼짐)가 못 찾는다. 그래서 합성 보장은 선언 집합 대조(위 첫 시험)가 맡는다."""
+    assert look.unexpected_detections(["김철수 아저씨가 왔어", "홍길동에게 전화해"]) == []
+
+
+def test_places_memos_units_and_group_names_are_checked_against_the_declaration_too(client, clock):
+    """제목뿐 아니라 일정 장소·메모, 부탁 장소·메모, 습관 단위, 그룹 이름까지 선언 안에 있어야 한다."""
+    world = build_world(client)
+    stored = look.stored_texts(client, world)
+    assert {
+        "웃음치과",
+        "선물은 미리 준비",
+        "주말 전에",
+        "잔",
+        data.FAMILY_NAME,
+        data.OTHER_FAMILY_NAME,
+    } <= stored
+    assert stored <= data.all_texts()
