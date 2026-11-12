@@ -327,7 +327,7 @@ def _load(args: argparse.Namespace, plan: Plan, split: str, run_id: str) -> Any:
 
 
 def _execute(args: argparse.Namespace, plan: Plan, out: Callable[[str], None]) -> int:
-    from . import runner  # app 을 불러오므로 환경 준비 뒤에 불러온다
+    from . import dev_scripts, runner  # app 을 불러오므로 환경 준비 뒤에 불러온다
     from .env import UnsafeEnvironment
 
     mode = "real" if plan.mode == "real" else "fake"
@@ -382,7 +382,10 @@ def _execute(args: argparse.Namespace, plan: Plan, out: Callable[[str], None]) -
         )
         try:
             source = _load(args, plan, split, run_id)
-            report = runner.run_cases(source, options, ledger=ledger)
+            # 가짜 모드의 개발셋은 사례별 정상 대본을 쓴다(없는 사례는 기존처럼 지원 안 함). legacy 는 기존 대본 그대로
+            scripts = dev_scripts.scripts_for(split) if mode == "fake" else {}
+            extra = {"scripts": scripts} if scripts else {}  # 대본이 없으면 호출 모양이 이전과 같다
+            report = runner.run_cases(source, options, ledger=ledger, **extra)
         except runner.RunnerRefused as e:
             out(f"거부: {e}")
             return ACCESS

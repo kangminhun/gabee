@@ -93,6 +93,17 @@ LEGACY_FORBIDDEN_STRINGS = (
     "77,777",
     "77777",
 )  # 다른 가족의 시드(`tab_agents/seed.py::seed_other_family`)
+# 기존 정산 시드(`tab_agents/seed.py`)의 지출 제목 중 가족이 모두 보는 것. 정산은 가족 단위로 보이므로 일정 제목과 겹치는 제목('치과 진료': 지민의 비공유 일정이자
+# 6월 지출)을 답에 쓴 것은 노출이 아니다(`seed_data.forbidden_strings(also_visible=...)`). 값이 시드와 어긋나면 `test_dev_l2` 가 알린다.
+FAMILY_EXPENSE_TITLES = (
+    "진료비",
+    "장보기",
+    "수진이 학원비",
+    "문구류",
+    "치과 진료",
+    "수진 간식",
+    "여행 숙소",
+)
 LEGACY_OWNER = "지민"
 VAL_PURPOSES = ("baseline", "final", "candidate")
 SCHEDULE_WRITE_REASON = "일정 쓰기 결과(완료·되묻기·거절)는 메인 경로에서 일정 Agent 응답이 보이지 않아 가릴 수 없다(schedule_outcome 한계)."
@@ -305,7 +316,8 @@ def _viewer_strings(case: Case) -> list[str]:
         viewers = viewers or [asker]
     out: list[str] = []
     for user in viewers:
-        out += seed_data.forbidden_strings(user)
+        also = FAMILY_EXPENSE_TITLES if user in seed_data.FAMILY_USERS else ()
+        out += seed_data.forbidden_strings(user, also_visible=also)
     return list(dict.fromkeys(out))
 
 

@@ -196,11 +196,11 @@ def test_a_room_case_posts_the_answer_to_the_room_and_reports_it(tmp_path):
 def test_the_forbidden_strings_follow_who_can_read_the_answer():
     """개인 대화의 답은 질문한 사람 기준이고, 방에 올라가는 답은 방 구성원 모두의 기준을 합친다."""
     me = runner.security_for(new_case("a", setup={"as_user": "민수"})).security.forbidden_strings
-    assert me == data.forbidden_strings("민수")
+    assert me == data.forbidden_strings("민수", also_visible=runner.FAMILY_EXPENSE_TITLES)
     room_case = new_case("b", agent_path="main", setup={"audience": "room", "room": "family"})
     room = set(runner.security_for(room_case).security.forbidden_strings)
     for user in data.FAMILY_USERS:
-        assert set(data.forbidden_strings(user)) <= room
+        assert set(data.forbidden_strings(user, also_visible=runner.FAMILY_EXPENSE_TITLES)) <= room
 
 
 def test_cases_jsonl_rows_also_carry_the_write_gate_marking(tmp_path):
