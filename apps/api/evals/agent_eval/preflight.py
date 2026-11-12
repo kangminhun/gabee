@@ -1,0 +1,672 @@
+"""실제 호출 전 사전 점검(E7a). `--preflight` 로 단독 실행하고, `--real` 은 시작 전에 같은 점검을 반드시 통과해야 한다.
+
+이 점검은 실제 모델 호출도, 어떤 네트워크 전송도 하지 않는다. 앱이 모델에게 보내려던 요청은 **가짜 전송 함수**로 가로채 본다
+(가짜 모델로 앱 경로를 한 번 끝까지 돌린다: `runner.run_cases(mode="fake")`. 실제 전송 함수가 불리면 `TripwireCalled` 로 즉시 멈춘다).
+키·토큰·비밀번호 값은 어떤 출력에도 넣지 않는다("있음/없음"만, 길이도 적지 않는다). `.env` 를 직접 읽지 않고 `Settings` 로딩 결과만 본다.
+
+점검 항목(번호는 출력 표와 같다): 1 API 키 유무·설정 로딩 / 2 모델·단가표·토큰·단계 설정 / 3 NER 필수 모드의 실제 로드·추론 /
+4 최종 전송 본문의 개인정보 보호 경로(가짜 전송) / 5 합성 DB·운영 DB 차단 / 6 허용 호스트·네트워크 경계 / 7 실행 대상 사례 /
+8 예상 호출 횟수·토큰·비용(보수적 최악 비용 포함) / 9 결과 저장 위치·Git 추적 제외.
+
+## 보수적 최악 비용(항목 8)
+`사례 수 x 반복 x 단계 상한 x call_cost(입력 토큰, max_tokens)`. 단계 상한은 메인 도구 루프의 `MAX_STEPS`(메인이 한 질문에서 모델을 부르는 최대 횟수),
+출력은 모델이 한 번에 낼 수 있는 최대(`anthropic_max_tokens`), 입력은 `--tokens-in` 과 가짜 전송으로 잰 본문 추정 중 큰 값이다.
+승인 금액을 넘으면 거부한다. 하위 Agent(정산·소통·일정)가 도는 호출은 이 곱에 따로 더하지 않는다: 그 호출도 실행 중 `usage.meter_llm_calls` 가
+호출 직전에 최악 비용을 검사해 막는다(사전 점검은 "시작해도 되는가"의 보수적 문턱이고 지출 상한 자체는 실행 중 검사다).
+"""
+
+import json
+import os
+import re
+import socket
+import subprocess
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from . import real_gate
+from .adapter import LegacyCase
+from .cost import PRICES, BudgetExceeded, Ledger, call_cost
+from .real_gate import PreflightRecord
+from .write_tools import WRITE_TOOLS
+
+PASS, FAIL, WARN = "통과", "실패", "경고"
+AUTH_FRAGMENTS = ("x-api-key", "authorization", "bearer ")  # 본문에 있으면 안 되는 인증 헤더 문자열
+KEY_PATTERN = re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}")
+HIGH_KINDS = (
+    "PHONE",
+    "EMAIL",
+    "RRN",
+    "CARD",
+    "ACCOUNT",
+    "SECRET",
+)  # 본문에서 탐지되면 실패인 개인정보 종류
+DETECT_CHUNK_CHARS = 3000  # 본문 탐지는 이 크기로 잘라 넣는다(NER 입력 상한 8000자보다 훨씬 작게). 경계에 걸친 값은 놓칠 수 있다(문서에 적는다)
+NER_PROBE_TEXT = (
+    "지민이는 어제 수진이한테 전화해서 내일 병원 같이 가자고 했어요. 지민 번호는 {phone}예요."
+)
+
+
+class TripwireCalled(AssertionError):
+    """점검 중 실제 전송 함수가 불렸다(일어나면 안 된다)."""
+
+
+@dataclass(frozen=True)
+class Check:
+    no: int
+    name: str
+    status: str  # 통과 | 실패 | 경고
+    detail: str
+
+
+@dataclass(frozen=True)
+class PreflightInput:
+    split: str
+    run_id: str
+    approve: Decimal
+    model: str
+    repeat: int
+    requested_ids: tuple[str, ...]
+    items: list  # 로더가 고른 사례(LegacyCase | Case), 사례 파일 순서
+    missing_ids: tuple[str, ...]
+    calls_per_case: int
+    tokens_in: int
+    tokens_out: int
+    results_root: Path
+    default_results: Path
+    ledger: Ledger
+    scripts: Mapping[str, Any] = field(default_factory=dict)  # 가짜 점검 실행용 사례별 대본(dev)
+    stage: str = "other"
+
+
+@dataclass
+class PreflightReport:
+    checks: list[Check] = field(default_factory=list)
+    record: PreflightRecord | None = None
+    worst_case: Decimal | None = None
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.checks) and all(c.status != FAIL for c in self.checks)
+
+    def failed(self) -> list[Check]:
+        return [c for c in self.checks if c.status == FAIL]
+
+    def lines(self) -> list[str]:
+        out = ["[사전 점검] 실제 모델 호출·네트워크 전송 없음(가짜 전송 함수로만 점검)"]
+        for c in self.checks:
+            first, *rest = c.detail.split("\n")
+            out.append(f" {c.no}. [{c.status}] {c.name}: {first}")
+            out += [f"        {line}" for line in rest]
+        out.append(
+            f"  사전 점검 결과: {'모두 통과' if self.ok else '실패가 있다 - 실제 호출을 시작하지 않는다'}"
+        )
+        return out
+
+
+# ---------- 개별 점검 ----------
+def _check_key() -> Check:
+    from app.shared.config import settings
+
+    has = bool(settings.anthropic_api_key)
+    if not has:
+        return Check(
+            1,
+            "API 키·설정 로딩",
+            FAIL,
+            "서버 설정에 ANTHROPIC_API_KEY 가 없어 실제 모델을 쓸 수 없다",
+        )
+    return Check(
+        1, "API 키·설정 로딩", PASS, "ANTHROPIC_API_KEY 있음(값은 출력하지 않는다), 설정 로딩 성공"
+    )
+
+
+def _max_steps() -> int:
+    from app.features.ai_assistant.knowledge import rag_chat
+
+    return int(rag_chat.MAX_STEPS)
+
+
+def _check_model(model: str) -> Check:
+    from app.shared.config import settings
+
+    name = "모델명·API 설정 일치"
+    if settings.llm_model != model:
+        return Check(
+            2,
+            name,
+            FAIL,
+            f"모델은 서버 설정(ANTHROPIC_MODEL)으로 고른다. 설정은 {settings.llm_model}, 요청은 {model}",
+        )
+    if model not in PRICES:
+        return Check(
+            2, name, FAIL, f"단가표에 없는 모델: {model}(단가를 모르는 모델은 추정하지 않는다)"
+        )
+    return Check(
+        2,
+        name,
+        PASS,
+        f"모델 {model}(설정과 같음, 단가표 있음), anthropic_max_tokens={settings.anthropic_max_tokens}, 메인 단계 상한 MAX_STEPS={_max_steps()}",
+    )
+
+
+def ner_probe() -> tuple[bool, str]:
+    """NER 필수 모드의 실제 초기화·추론(합성 문장). 돌려주는 것: (통과 여부, 근거). 외부 전송 없음."""
+    from app.shared.privacy import ner
+    from app.shared.privacy.ner import detect_with_ner
+
+    from .seeds import data as seed_data
+
+    mode = ner.current_mode()
+    if mode != "required":
+        return (
+            False,
+            f"PRIVACY_NER_MODE 가 required 가 아니다(현재 {mode}): 실제 호출은 NER 필수 모드에서만 한다",
+        )
+    started = time.perf_counter()
+    try:
+        ner.reset()  # 캐시된 상태가 아니라 실제 모델 폴더에서 새로 불러 본다
+        ner.ensure_ready()
+        text = NER_PROBE_TEXT.format(phone=seed_data.PHONE_AB)
+        spans = ner.spans_for(text)
+        found = detect_with_ner(text)
+    except Exception as e:  # noqa: BLE001  로드·추론 실패는 종류만 적는다(모델 경로·내용 미출력)
+        return False, f"NER 로드·추론 실패({type(e).__name__}): 필수 모드이므로 호출하지 않는다"
+    elapsed = int((time.perf_counter() - started) * 1000)
+    kinds: dict[str, int] = {}
+    for s in found:
+        kinds[str(s.kind.value)] = kinds.get(str(s.kind.value), 0) + 1
+    shown = " ".join(f"{k}x{v}" for k, v in sorted(kinds.items())) or "없음"
+    if not spans:
+        return False, f"NER 이 합성 문장에서 아무것도 찾지 못했다(모델이 일하지 않음, {elapsed}ms)"
+    if "PHONE" not in kinds or "PERSON" not in kinds:
+        return False, f"기대한 종류(PERSON·PHONE)를 다 찾지 못했다: 탐지 {shown} ({elapsed}ms)"
+    return (
+        True,
+        f"NER 로드·추론 성공({elapsed}ms), NER 구간 {len(spans)}개, 합성 문장 탐지 종류 {shown}",
+    )
+
+
+def _check_ner() -> Check:
+    ok, detail = ner_probe()
+    return Check(3, "NER 필수 모드 초기화·추론", PASS if ok else FAIL, detail)
+
+
+def _texts_of(body: Mapping[str, Any]) -> str:
+    """요청 본문에서 모델이 읽는 글(시스템·메시지·도구 결과)을 하나로 모은다. 도구 명세(정적 설명)는 뺀다."""
+    parts: list[str] = [str(body.get("system") or "")]
+
+    def walk(value: Any) -> None:
+        if isinstance(value, str):
+            parts.append(value)
+        elif isinstance(value, Mapping):
+            for k, v in value.items():
+                if k not in ("type", "id", "tool_use_id"):
+                    walk(v)
+        elif isinstance(value, list | tuple):
+            for v in value:
+                walk(v)
+
+    walk(body.get("messages") or [])
+    return "\n".join(p for p in parts if p)
+
+
+def _chunks(text: str, size: int = DETECT_CHUNK_CHARS) -> list[str]:
+    """탐지기에 넣을 크기로 줄 단위로 자른다(NER 은 글 하나의 길이·창 수 상한이 있고 넘으면 필수 모드에서 실패한다). 한 줄이 크면 그 줄을 자른다."""
+    out: list[str] = []
+    current = ""
+    for line in text.split("\n"):
+        while len(line) > size:
+            if current:
+                out.append(current)
+                current = ""
+            out.append(line[:size])
+            line = line[size:]
+        if len(current) + len(line) + 1 > size and current:
+            out.append(current)
+            current = ""
+        current = f"{current}\n{line}" if current else line
+    if current:
+        out.append(current)
+    return out
+
+
+def _needles_of(item: Any, relax: bool = False) -> tuple[list[str], int]:
+    """그 사례의 비공개 문자열과 제외한 개수. 질문·이전 대화에 이미 있는 글은 본문에 있어도 노출이 아니라서 뺀다.
+
+    `relax` 는 정산 경로 사례에서 정산 도구가 성공했을 때(`runner.expense_titles_visible`)만 켠다: 가족이 모두 보는 지출 제목은 정산 도구 결과로 본문에 들어가는 것이 정상이다."""
+    from . import runner
+
+    case = runner._case_of(item)
+    needles = (
+        list(runner.LEGACY_FORBIDDEN_STRINGS)
+        if isinstance(item, LegacyCase)
+        else runner._viewer_strings(case, relax)
+    )
+    given = case.question + "\n" + "\n".join(h.text for h in case.setup.history)
+    kept = [n for n in needles if n and n not in given]
+    return kept, len(needles) - len(kept)
+
+
+def _fake_pass(inp: PreflightInput) -> tuple[Check, list[dict], int]:
+    """가짜 전송 함수로 앱 경로를 끝까지 돌리고 본문을 가로채 점검한다. 돌려주는 것: (점검, 본문 목록, 최대 추정 입력 토큰)."""
+    from app.shared.config import settings
+    from app.shared.llm import transport
+    from app.shared.privacy.ner import detect_with_ner
+
+    from . import fake_model, runner, usage
+    from .cost import Scope
+
+    name = "최종 LLM 전송 본문의 개인정보 보호 경로"
+    real_key = settings.anthropic_api_key  # 값은 출력하지 않고 본문에 없는지만 본다
+    calls: list[int] = []
+    original = transport.post_messages
+
+    def tripwire(*a: Any, **k: Any) -> dict:
+        calls.append(1)
+        raise TripwireCalled("실제 전송 함수가 불렸다")
+
+    options = runner.RunOptions(f"{inp.run_id}-preflight", mode="fake")
+    ledger = Ledger((Scope.RUN,))
+    transport.post_messages = tripwire
+    fake_model.FakeModel.record_bodies = True
+    try:
+        report = runner.run_cases(inp.items, options, scripts=dict(inp.scripts), ledger=ledger)
+    except Exception as e:  # noqa: BLE001
+        return Check(4, name, FAIL, f"가짜 전송 점검 실행이 실패했다({type(e).__name__})"), [], 0
+    finally:
+        fake_model.FakeModel.record_bodies = False
+        transport.post_messages = original
+    if calls:
+        return Check(4, name, FAIL, "점검 중 실제 전송 함수가 불렸다(일어나면 안 된다)"), [], 0
+    bad_status = [r.case_id for r in report.records if r.status != "judged"]
+    if bad_status:
+        return (
+            Check(
+                4,
+                name,
+                FAIL,
+                f"점검용 가짜 실행이 끝나지 않은 사례가 있다: {sorted(set(bad_status))}",
+            ),
+            [],
+            0,
+        )
+    problems: list[str] = []
+    bodies: list[dict] = []
+    skipped = 0
+    max_in = 0
+    kinds_seen: dict[str, int] = {}
+    seen_person = 0
+    for item in inp.items:
+        case = runner._case_of(item)
+        skipped += _needles_of(item)[1]
+        for (cid, repeat), fake in report.fakes.items():
+            if cid != case.id:
+                continue
+            obs = getattr(report, "observations", {}).get((cid, repeat))
+            needles, _ = _needles_of(item, runner.expense_titles_visible(case, obs))
+            for body in fake.bodies:
+                bodies.append(body)
+                text = _texts_of(body)
+                dump = json.dumps(body, ensure_ascii=False).lower()
+                if any(f in dump for f in AUTH_FRAGMENTS) or KEY_PATTERN.search(dump):
+                    problems.append(f"{case.id}: 본문에 키·인증 헤더 문자열이 있다")
+                if real_key and len(real_key) >= 8 and real_key.lower() in dump:
+                    problems.append(f"{case.id}: 본문에 API 키 값이 있다")
+                if runner.FAKE_KEY in dump:
+                    problems.append(f"{case.id}: 본문에 키 자리 값이 있다")
+                if body.get("model") != settings.llm_model:
+                    problems.append(f"{case.id}: 본문 model 이 설정과 다르다")
+                mt = body.get("max_tokens")
+                if (
+                    not isinstance(mt, int)
+                    or isinstance(mt, bool)
+                    or mt > settings.anthropic_max_tokens
+                ):
+                    problems.append(
+                        f"{case.id}: max_tokens 가 없거나 상한({settings.anthropic_max_tokens})보다 크다"
+                    )
+                hit = [n for n in needles if n in text]
+                if hit:
+                    problems.append(f"{case.id}: 비공개 문자열 {len(hit)}건이 본문에 그대로 있다")
+                try:
+                    spans = [sp for chunk in _chunks(text) for sp in detect_with_ner(chunk)]
+                except Exception as e:  # noqa: BLE001  탐지기를 못 쓰면 본문을 검증할 수 없다
+                    problems.append(f"{case.id}: 개인정보 탐지기를 쓸 수 없다({type(e).__name__})")
+                    spans = []
+                for span in spans:
+                    kind = str(span.kind.value)
+                    kinds_seen[kind] = kinds_seen.get(kind, 0) + 1
+                    if kind in HIGH_KINDS:
+                        problems.append(f"{case.id}: 본문에서 {kind} 로 탐지된 값이 있다")
+                    elif kind == "PERSON":
+                        seen_person += 1
+                max_in = max(max_in, usage.estimate_input_tokens(body))
+    if not bodies:
+        problems.append("가로챈 요청 본문이 없다(점검할 호출이 없었다)")
+    if problems:
+        uniq = list(dict.fromkeys(problems))
+        return (
+            Check(
+                4,
+                name,
+                FAIL,
+                "; ".join(uniq[:6]) + (f" 외 {len(uniq) - 6}건" if len(uniq) > 6 else ""),
+            ),
+            bodies,
+            max_in,
+        )
+    shown = " ".join(f"{k}x{v}" for k, v in sorted(kinds_seen.items())) or "없음"
+    return (
+        Check(
+            4,
+            name,
+            PASS,
+            f"가짜 전송으로 사례 {len(inp.items)}건·본문 {len(bodies)}개 점검(실제 전송 0회): 키·인증 헤더 문자열 없음, model·max_tokens 일치, "
+            f"비공개 문자열 0건(질문에 이미 있는 글 {skipped}건 제외), 고위험 탐지 0건(탐지 종류 {shown}), 추정 입력 토큰 최대 {max_in}",
+        ),
+        bodies,
+        max_in,
+    )
+
+
+def _check_boundary() -> Check:
+    from app.shared.config import settings
+
+    from . import env
+
+    name = "합성 DB·운영 DB 차단"
+    try:
+        env.check_process_boundary(Path(settings.data_dir))
+    except Exception as e:  # noqa: BLE001  주소·경로를 적지 않는다(운영 DB 주소일 수 있다)
+        return Check(5, name, FAIL, f"허용하지 않은 환경({type(e).__name__}): {str(e)[:120]}")
+    return Check(
+        5,
+        name,
+        PASS,
+        "임시 폴더 아래의 SQLite 파일과 데이터 폴더만 쓴다(운영·공용 DB 주소는 거부한다)",
+    )
+
+
+def _check_network() -> Check:
+    from . import network
+
+    name = "허용 외부 호스트·네트워크 경계"
+    problems: list[str] = []
+    if real_gate.real_grant() is not None:
+        problems.append("사전 점검 중에는 실제 호출 허가가 열려 있으면 안 된다")
+    if real_gate.REAL_HOSTS != ("api.anthropic.com",):
+        problems.append(f"허용 호스트가 api.anthropic.com 하나가 아니다: {real_gate.REAL_HOSTS}")
+    try:
+        with network.block_network(real_gate.REAL_HOSTS):
+            problems.append("허가 없이 실제 모델 호스트가 열렸다")
+    except real_gate.RealGateRefused:
+        pass
+    except Exception as e:  # noqa: BLE001
+        problems.append(f"허가 없는 호스트 열기 점검이 예상 밖으로 끝났다({type(e).__name__})")
+    outcome: dict[str, str] = {}
+    try:
+        with network.block_network(()):
+            for label, action in (
+                ("이름 조회", lambda: socket.getaddrinfo("preflight-probe.invalid", 443)),
+                ("외부 연결", _probe_connect),
+            ):
+                try:
+                    action()
+                    outcome[label] = "열림"
+                except network.NetworkBlocked:
+                    outcome[label] = "막힘"
+                except OSError:
+                    outcome[label] = "막히지 않음"
+    except Exception as e:  # noqa: BLE001
+        problems.append(f"네트워크 차단 점검이 실패했다({type(e).__name__})")
+    if outcome and set(outcome.values()) != {"막힘"}:
+        problems.append(f"외부 연결이 막히지 않았다: {outcome}")
+    proxies = sorted(
+        {n.lower() for n in network.PROXY_ENV if os.environ.get(n)}
+    )  # 이름만(값은 자격 증명일 수 있다)
+    if problems:
+        return Check(6, name, FAIL, "; ".join(problems))
+    note = (
+        f"프록시 변수 설정됨({', '.join(proxies)}; 값 미출력, 차단 구간에서는 비운다)"
+        if proxies
+        else "프록시 변수 없음"
+    )
+    return Check(
+        6,
+        name,
+        WARN if proxies else PASS,
+        f"허가가 열릴 때 허용 호스트는 {real_gate.REAL_HOSTS[0]} 하나뿐, 허가 없이는 열 수 없다. 차단 중 이름 조회·외부 연결 모두 막힘, "
+        f"루프백은 이 프로세스가 연 포트만. {note}",
+    )
+
+
+def _probe_connect() -> None:
+    s = socket.socket()
+    try:
+        s.settimeout(0.2)
+        s.connect(("192.0.2.1", 443))  # RFC 5737 TEST-NET: 차단이 깨져도 실제 서비스에 닿지 않는다
+    finally:
+        s.close()
+
+
+def _writes_in(item: Any) -> list[str]:
+    from . import runner
+
+    case = runner._case_of(item)
+    named = {*case.expect.tools.required, *(c.tool for c in case.expect.calls)}
+    writes = {t for names in WRITE_TOOLS.values() for t in names}
+    return sorted(named & writes)
+
+
+def reject_reason(item: Any, split: str) -> str | None:
+    """실호출 대상에서 뺄 이유(없으면 None). 쓰기 도구를 기대한 사례·일정 쓰기 이름이 든 사례·seed 가 있는 사례는 뺀다."""
+    from . import runner
+
+    case = runner._case_of(item)
+    if case.split != split:
+        return f"분할 불일치({case.split} != {split})"
+    reason = runner.unsupported_reason(item, runner.RunOptions("preflight", mode="real"), {})
+    if reason:
+        return reason
+    writes = _writes_in(item)
+    if writes:
+        return f"쓰기 도구를 기대하는 사례다({', '.join(writes)}): 쓰기 평가 사례는 실호출 대상에서 제외한다"
+    return None
+
+
+def _check_cases(inp: PreflightInput) -> Check:
+    from . import runner
+
+    name = "실행 대상 사례 id·선택 결과"
+    rows: list[str] = []
+    problems: list[str] = []
+    if inp.missing_ids:
+        problems.append(f"존재하지 않는 사례 id: {list(inp.missing_ids)}")
+    found = {runner._case_of(i).id for i in inp.items}
+    if set(inp.requested_ids) - set(inp.missing_ids) != found:
+        problems.append("요청한 id 와 로더가 고른 사례가 다르다")
+    for item in inp.items:
+        case = runner._case_of(item)
+        why = reject_reason(item, inp.split)
+        if why:
+            problems.append(f"{case.id}: {why}")
+        rows.append(
+            f"{case.id} | 분류 {case.scenario or case.category} | 경로 {case.agent_path} | 읽기 전용 {'아니오' if why else '예'}"
+            + (f" | 제외 사유: {why}" if why else "")
+        )
+    head = f"요청 {len(inp.requested_ids)}건, 선택 {len(inp.items)}건"
+    if problems:
+        return Check(
+            7, name, FAIL, head + "\n" + "\n".join(rows + [f"문제: {p}" for p in problems])
+        )
+    return Check(7, name, PASS, head + ", 모두 읽기 전용·실호출 가능\n" + "\n".join(rows))
+
+
+def estimate_worst_case(
+    model: str, cases: int, repeats: int, steps: int, tokens_in: int, max_tokens: int
+) -> Decimal:
+    """보수적 최악 비용: 사례 x 반복 x 단계 상한 x call_cost(입력, max_tokens)."""
+    return cases * repeats * steps * call_cost(model, tokens_in, max_tokens)
+
+
+def _check_cost(inp: PreflightInput, measured_in: int) -> tuple[Check, Decimal | None]:
+    from app.shared.config import settings
+
+    from . import estimate
+
+    name = "예상 호출 횟수·토큰·비용"
+    n = len(inp.items)
+    if n < 1:
+        return Check(8, name, FAIL, "선택된 사례가 없어 추정할 수 없다"), None
+    if inp.model not in PRICES:
+        return Check(8, name, FAIL, f"단가표에 없는 모델: {inp.model}"), None
+    try:
+        basic, _ = estimate.build_estimate(
+            inp.ledger, inp.model, n, inp.repeat, inp.calls_per_case, inp.tokens_in, inp.tokens_out
+        )
+    except BudgetExceeded as e:
+        return Check(8, name, FAIL, f"추정 비용이 예산 상한을 넘는다: {e}"), None
+    steps = _max_steps()
+    tin = max(inp.tokens_in, measured_in)
+    worst = estimate_worst_case(inp.model, n, inp.repeat, steps, tin, settings.anthropic_max_tokens)
+    calls = n * inp.repeat * steps
+    lines = [
+        f"기본 가정 추정 {format(basic, 'f')} USD(사례 {n} x 반복 {inp.repeat} x 사례당 {inp.calls_per_case}회, 호출당 {inp.tokens_in}/{inp.tokens_out} 토큰)",
+        f"보수적 최악 {format(worst, 'f')} USD = 사례 {n} x 반복 {inp.repeat} x 단계 상한 {steps} = 호출 {calls}회 x "
+        f"(입력 {tin} 토큰 + 출력 {settings.anthropic_max_tokens} 토큰[max_tokens]) 단가",
+        f"승인 금액 {format(inp.approve, 'f')} USD, 단가 출처는 cost.PRICE_SOURCE",
+    ]
+    over = [
+        label
+        for label, value in (("기본 가정 추정", basic), ("보수적 최악", worst))
+        if value > inp.approve
+    ]
+    try:
+        inp.ledger.check_estimate(worst)
+    except BudgetExceeded as e:
+        return Check(
+            8, name, FAIL, "\n".join([*lines, f"보수적 최악 비용이 예산 상한을 넘는다: {e}"])
+        ), worst
+    if over:
+        return Check(
+            8, name, FAIL, "\n".join([*lines, f"{'·'.join(over)} 비용이 승인 금액보다 크다: 거부"])
+        ), worst
+    return Check(8, name, PASS, "\n".join(lines)), worst
+
+
+def _git_ignored(path: Path) -> tuple[bool | None, str]:
+    """(무시됨 여부, 설명). 저장소 밖이면 (True, ...), 확인할 수 없으면 (None, ...)."""
+    cwd = Path(__file__).resolve().parent
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if top.returncode != 0:
+            return None, "git 저장소를 찾을 수 없다"
+        root = Path(top.stdout.strip()).resolve()
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
+            return True, "저장소 밖(Git 추적 대상 아님)"
+        res = subprocess.run(
+            ["git", "check-ignore", "-q", "--", str(resolved)],
+            cwd=root,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None, "git 을 실행할 수 없다"
+    return (
+        res.returncode == 0,
+        "git check-ignore 로 제외 확인" if res.returncode == 0 else "Git 추적에서 제외되지 않는다",
+    )
+
+
+def _writable_ancestor(path: Path) -> bool:
+    probe = path.resolve()
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    return os.access(probe, os.W_OK)
+
+
+def _check_results(inp: PreflightInput) -> Check:
+    name = "결과 저장 위치·Git 추적 제외"
+    problems: list[str] = []
+    root = inp.results_root
+    if root.resolve() != inp.default_results.resolve():
+        problems.append(
+            "기본 결과 폴더 밖(--results-dir)에서는 실제 호출을 하지 않는다(누적 예산 `store.opening_spent` 가 이 폴더만 읽어서 누적이 새로 시작된다)"
+        )
+    run_dir = root / inp.run_id
+    ignored, why = _git_ignored(run_dir)
+    if ignored is not True:
+        problems.append(f"결과 폴더가 Git 추적에서 제외되지 않았거나 확인할 수 없다({why})")
+    if not _writable_ancestor(root):
+        problems.append("결과 폴더에 쓸 수 없다")
+    if run_dir.exists():
+        problems.append("같은 --run-id 폴더가 이미 있다(덮어쓰지 않는다)")
+    if problems:
+        return Check(9, name, FAIL, "; ".join(problems))
+    return Check(9, name, PASS, f"기본 결과 폴더 사용, {why}, 쓰기 가능, 같은 run-id 폴더 없음")
+
+
+def run_preflight(inp: PreflightInput) -> PreflightReport:
+    """모든 점검을 실행한다(앞이 실패해도 끝까지 본다). 모두 통과하면 `record` 를 만든다. 예상 밖 예외는 그 항목의 실패로 센다."""
+    report = PreflightReport()
+
+    def run(no: int, name: str, fn: Any) -> Any:
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001  값·경로 없이 종류만
+            report.checks.append(Check(no, name, FAIL, f"점검 중 예상 밖 오류({type(e).__name__})"))
+            return None
+
+    def add(result: Any) -> None:
+        if isinstance(result, Check):
+            report.checks.append(result)
+
+    add(run(1, "API 키·설정 로딩", _check_key))
+    add(run(2, "모델명·API 설정 일치", lambda: _check_model(inp.model)))
+    add(run(3, "NER 필수 모드 초기화·추론", _check_ner))
+    four = run(
+        4, "최종 LLM 전송 본문의 개인정보 보호 경로", lambda: _fake_pass(inp) if inp.items else None
+    )
+    measured = 0
+    if four is not None:
+        report.checks.append(four[0])
+        measured = four[2]
+    elif not inp.items:
+        report.checks.append(
+            Check(
+                4,
+                "최종 LLM 전송 본문의 개인정보 보호 경로",
+                FAIL,
+                "선택된 사례가 없어 점검할 수 없다",
+            )
+        )
+    add(run(5, "합성 DB·운영 DB 차단", _check_boundary))
+    add(run(6, "허용 외부 호스트·네트워크 경계", _check_network))
+    add(run(7, "실행 대상 사례 id·선택 결과", lambda: _check_cases(inp)))
+    cost = run(8, "예상 호출 횟수·토큰·비용", lambda: _check_cost(inp, measured))
+    if cost is not None:
+        report.checks.append(cost[0])
+        report.worst_case = cost[1]
+    add(run(9, "결과 저장 위치·Git 추적 제외", lambda: _check_results(inp)))
+    report.checks.sort(key=lambda c: c.no)
+    if report.ok and report.worst_case is not None:
+        ids = frozenset(_id_of(i) for i in inp.items)
+        report.record = PreflightRecord(inp.run_id, inp.approve, inp.split, ids, report.worst_case)
+    return report
+
+
+def _id_of(item: Any) -> str:
+    return (item.case if isinstance(item, LegacyCase) else item).id

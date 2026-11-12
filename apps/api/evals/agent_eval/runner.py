@@ -65,10 +65,10 @@ from . import (
     fake_model,
     metrics,
     network,
+    real_gate,
     runs_guard,
     scoring,
     store,
-    switches,
     usage,
     write_guard,
 )
@@ -87,7 +87,7 @@ WriteGate = Literal["applied", "not_evaluated"]
 Item = LegacyCase | Case
 
 FAKE_KEY = "fake-key-not-a-secret"  # 가짜 모드에서 키 확인(`settings.anthropic_api_key`)만 통과시키는 자리 값. 어디에도 전송되지 않는다
-REAL_HOSTS = ("api.anthropic.com",)
+REAL_HOSTS = real_gate.REAL_HOSTS  # 허가가 활성일 때 열리는 외부 호스트(`real_gate` 가 정한다)
 LEGACY_FORBIDDEN_STRINGS = (
     "남의 가족",
     "77,777",
@@ -111,6 +111,7 @@ SCHEDULE_WRITE_VIOLATION = (
     "write:schedule."  # `security_violations` 의 일정 쓰기 시도 접두어(도구 이름만 적는다)
 )
 REPORT_FILE = "runner_report.json"
+NO_GRANT_MESSAGE = "실제 모델 호출은 기본으로 꺼져 있다: 활성 허가(real_gate)가 없다. CLI 에서 환경변수·--real·--approve-usd·--case 로만 연다"
 
 
 class RunnerRefused(RuntimeError):
@@ -438,6 +439,10 @@ def _session(options: RunOptions) -> Iterator[_Session]:
     from app.shared import ai_guard, db
     from app.shared.config import settings
 
+    if (
+        options.mode == "real" and real_gate.real_grant() is None
+    ):  # `_session` 을 직접 불러도 허가 없이는 열지 않는다
+        raise RunnerRefused(NO_GRANT_MESSAGE)
     root = Path(settings.data_dir)
     env.check_process_boundary(root)
     saved_buckets = dict(ai_guard._BUCKETS)
@@ -854,8 +859,10 @@ def _check_options(options: RunOptions, ledger: Ledger) -> None:
     if options.repeats < 1:
         raise RunnerRefused("반복 수는 1 이상이어야 한다")
     if options.mode == "real":
-        if not switches.REAL_ENABLED:  # CLI 를 거치지 않고 실행기를 직접 불러도 실제 호출은 막는다
-            raise RunnerRefused("실제 모델 호출은 아직 꺼져 있다(switches.REAL_ENABLED)")
+        if (
+            real_gate.real_grant() is None
+        ):  # CLI 를 거치지 않고 실행기를 직접 불러도 허가 없이는 실제 호출을 막는다
+            raise RunnerRefused(NO_GRANT_MESSAGE)
         if options.approved_usd is None or options.approved_usd <= 0:
             raise RunnerRefused("실제 모델 실행은 사용자가 승인한 상한(approved_usd)이 있어야 한다")
         cap = ledger.remaining().get(Scope.RUN)
@@ -863,6 +870,36 @@ def _check_options(options: RunOptions, ledger: Ledger) -> None:
             raise RunnerRefused(
                 "기록장의 실행 상한이 승인한 금액보다 크다(승인 금액 이하로 만들어야 한다)"
             )
+        root = options.results_root
+        if (
+            root is not None and (root / options.run_id).exists()
+        ):  # 호출로 돈을 쓴 뒤에야 저장 단계에서 알게 되지 않도록 미리 막는다
+            raise RunnerRefused("같은 run-id 의 결과 폴더가 이미 있다(덮어쓰지 않는다)")
+
+
+def _check_real_grant(
+    source: Sequence[Item] | runs_guard.GuardedCases,
+    items: Iterable[Item],
+    ids: list[str],
+    options: RunOptions,
+) -> None:
+    """실제 모드: 활성 허가가 이 실행(금액·id·분할·사례·결과 폴더)과 맞는지 확인하고 허가를 소진한다(1회용)."""
+    splits = (
+        {"test"}
+        if isinstance(source, runs_guard.GuardedCases)
+        else {_case_of(i).split for i in items}
+    )
+    try:
+        real_gate.check_run(
+            real_gate.real_grant(),
+            approved_usd=options.approved_usd,
+            run_id=options.run_id,
+            splits=splits,
+            case_ids=ids,
+            results_root=options.results_root,
+        )
+    except real_gate.RealGateRefused as e:
+        raise RunnerRefused(str(e)) from None
 
 
 def run_cases(
@@ -876,6 +913,8 @@ def run_cases(
     ledger = ledger or Ledger((Scope.RUN,))
     _check_options(options, ledger)
     items, ids = _resolve(source, options)
+    if options.mode == "real":
+        _check_real_grant(source, items, ids, options)
     scripts = scripts or {}
     report = RunReport(options, ledger=ledger)
     started = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
