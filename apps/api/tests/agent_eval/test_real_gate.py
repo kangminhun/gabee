@@ -13,20 +13,20 @@ import pytest
 from app.shared.llm import transport
 from evals.agent_eval import fake_model, network, real_gate
 from evals.agent_eval.cost import Ledger, Scope
-from evals.agent_eval.real_gate import (
-    PreflightRecord,
-    RealGateRefused,
-    real_grant,
-    real_grant_scope,
-)
+from evals.agent_eval.real_gate import RealGateRefused, real_grant, real_grant_scope
 from evals.agent_eval.runner import RunnerRefused, RunOptions, default_ledger, run_cases
-from tests.agent_eval.runner_support import ask_billing_script, legacy, new_case
+from tests.agent_eval.runner_support import (
+    ask_billing_script,
+    legacy,
+    new_case,
+    real_grant_for,
+)
 
 ENV_OK = {real_gate.ENV_NAME: "1"}
 
 
 def preflight_for(run_id="r", approve="1", split="legacy", ids=("b-total",)):
-    return PreflightRecord(run_id, D(approve), split, frozenset(ids), D("0.01"))
+    return real_gate._mint_preflight(run_id, D(approve), split, frozenset(ids), D("0.01"), "h", 1)
 
 
 def grant_for(run_id="r", approve="1", split="legacy", ids=("b-total",), **over):
@@ -36,6 +36,7 @@ def grant_for(run_id="r", approve="1", split="legacy", ids=("b-total",), **over)
         case_ids=list(ids),
         known_ids=["b-total", "m-billing", "x"],
         run_id=run_id,
+        content_hash="h",
         environ=ENV_OK,
     )
     if "preflight" not in over:
@@ -224,8 +225,8 @@ def test_the_grant_must_match_amount_run_id_cases_split_and_results_folder(
     key, no_real_http, tmp_path
 ):
     cases = legacy("b-total")
-    grant = grant_for(results_root=tmp_path / "out")
-    cases_ok = dict(ledger=real_ledger())
+    grant = real_grant_for(cases, results_root=tmp_path / "out")
+    untouched = real_ledger()
     with real_grant_scope(grant):
         for options, ledger, text in (
             (real_options(approve="0.5"), real_ledger("0.5"), "승인 금액"),
@@ -239,21 +240,22 @@ def test_the_grant_must_match_amount_run_id_cases_split_and_results_folder(
             run_cases(
                 [new_case("d-1", split="dev")],
                 real_options(results_root=tmp_path / "out"),
-                ledger=real_ledger(),
+                ledger=untouched,
             )
         with pytest.raises(RunnerRefused, match="분할"):
             run_cases(
                 [new_case("b-total", split="val")],
                 real_options(results_root=tmp_path / "out", purpose="baseline"),
-                ledger=real_ledger(),
+                ledger=untouched,
             )
-    assert not grant.consumed and no_real_http == [] and cases_ok
+    # 거부된 시도는 허가를 소진하지 않고 비용도 쓰지 않았다
+    assert not grant.consumed and untouched.usages == [] and no_real_http == []
 
 
 def test_a_matching_grant_runs_through_the_fake_transport_then_is_spent_and_released(
     key, no_real_http, monkeypatch, tmp_path
 ):
-    grant = grant_for()
+    grant = real_grant_for(legacy("b-total"))
     fake = fake_model.FakeModel(fake_model.script_for(legacy("b-total")[0]))
     with real_grant_scope(grant):
         monkeypatch.setattr(transport, "post_messages", fake)  # 가짜 전송 함수(실제 아님)
@@ -261,20 +263,20 @@ def test_a_matching_grant_runs_through_the_fake_transport_then_is_spent_and_rele
         assert report.records[0].status == "judged" and fake.calls == 2
         assert grant.consumed
         # 같은 허가로 두 번째 실행은 거부(승인은 이 실행 한 번에만 유효)
-        with pytest.raises(RunnerRefused, match="이미 한 번"):
+        with pytest.raises(RunnerRefused, match="소진|이미 한 번"):
             run_cases(legacy("b-total"), real_options(), ledger=real_ledger())
         assert fake.calls == 2
     assert real_grant() is None and no_real_http == []
 
 
 def test_a_real_run_that_raises_still_releases_the_grant(key, no_real_http, monkeypatch):
-    grant = grant_for()
+    grant = real_grant_for(legacy("b-total"))
     monkeypatch.setattr(
         transport, "post_messages", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt())
     )
     with pytest.raises(KeyboardInterrupt), real_grant_scope(grant):
         run_cases(legacy("b-total"), real_options(), ledger=real_ledger())
-    assert real_grant() is None
+    assert real_grant() is None and grant.spent  # 예외로 끝나도 소진된다
 
 
 def test_the_session_itself_refuses_real_mode_without_a_grant(key, no_real_http):

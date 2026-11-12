@@ -137,7 +137,8 @@ def test_real_is_refused_when_the_estimate_exceeds_the_global_budget_even_if_app
     tmp_path, untouchable
 ):
     ids = [c.case.id for c in adapter.load_legacy_cases()[:10]]
-    argv = ["--real", "--approve-usd", "100", "--repeat", "50"]
+    # 실호출은 반복 3회까지라 이 크기의 추정은 --real 로 만들 수 없다(반복 상한은 test_real_hardening). 같은 추정 상한 검사는 dry-run 에서 본다
+    argv = ["--dry-run", "--repeat", "50"]
     code, text = main(
         [*argv, *[a for i in ids for a in ("--case", i)]], tmp_path
     )  # 2.1달러 > 실행 상한 2달러
@@ -205,8 +206,11 @@ def test_an_approved_real_run_stops_before_the_call_that_could_exceed_the_approv
     monkeypatch.setattr(settings, "anthropic_api_key", "sk-test-secret")
     fake = fake_model.FakeModel(fake_model.script_for(legacy("b-total")[0]))
     plan = cli.Plan("real", ("legacy",), D("0.0003"), "stop-1", 1, ("b-total",))
-    record = real_gate.PreflightRecord(
-        "stop-1", D("0.0003"), "legacy", frozenset({"b-total"}), D("0.001")
+    from evals.agent_eval import runner
+
+    digest = runner.case_fingerprint(legacy("b-total"))
+    record = real_gate._mint_preflight(
+        "stop-1", D("0.0003"), "legacy", frozenset({"b-total"}), D("0.001"), digest, 1
     )
     lines: list[str] = []
     with fake_model.installed(fake):
@@ -475,3 +479,40 @@ def test_a_budget_halt_in_one_split_stops_the_remaining_splits(tmp_path, monkeyp
     plan = cli.Plan("fake", ("legacy", "dev", "val"), None, "r", 1, ())
     code = cli._execute(_real_args(tmp_path), plan, lambda _: None)
     assert code == cli.HALTED and len(seen) == 1
+
+
+def test_a_real_run_exhausting_the_approved_amount_stops_before_the_next_call(
+    tmp_path, monkeypatch
+):
+    """실호출 경로(허가 발급 -> run_cases)에서 승인액을 소진하면 다음 호출을 시작하지 않고 종료 코드 7 로 끝난다(가짜 전송)."""
+    from app.shared.config import settings
+    from evals.agent_eval import runner
+
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-test-secret")
+    items = legacy("b-total", "m-billing", "b-nov-total", "b-list")
+    ids = tuple(i.case.id for i in items)
+    fake = fake_model.FakeModel(fake_model.script_for(items[0]))
+    plan = cli.Plan("real", ("legacy",), D("0.0015"), "halt-1", 1, ids)
+    record = real_gate._mint_preflight(
+        "halt-1",
+        D("0.0015"),
+        "legacy",
+        frozenset(ids),
+        D("0.01"),
+        runner.case_fingerprint(items),
+        1,
+    )
+    lines: list[str] = []
+    with fake_model.installed(fake):
+        code = cli._execute(_real_args(tmp_path), plan, lines.append, record)
+    text = "\n".join(lines)
+    assert code == cli.HALTED and "호출 전에 멈춘다" in text
+    assert 0 < fake.calls < 9  # 몇 번은 호출했고 나머지는 시작하지 않았다
+    spent = sum(
+        D(json.loads(line)["cost_usd"])
+        for line in (tmp_path / "results" / "halt-1" / "usage.jsonl")
+        .read_text("utf-8")
+        .splitlines()
+    )
+    assert 0 < spent <= D("0.0015")  # 승인액을 넘기 전에 멈췄다
+    assert real_gate.real_grant() is None

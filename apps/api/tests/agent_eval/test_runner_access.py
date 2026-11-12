@@ -9,7 +9,13 @@ import pytest
 from evals.agent_eval import real_gate, runs_guard
 from evals.agent_eval.cost import Ledger, Scope
 from evals.agent_eval.runner import RunnerRefused, RunOptions, run_cases
-from tests.agent_eval.runner_support import ask_billing_script, legacy, new_case, run
+from tests.agent_eval.runner_support import (
+    ask_billing_script,
+    legacy,
+    new_case,
+    real_grant_for,
+    run,
+)
 
 SCRIPT = ask_billing_script()
 
@@ -115,15 +121,7 @@ def test_the_runner_itself_refuses_real_mode_without_a_grant(monkeypatch):
 
 
 def test_the_real_mode_needs_an_approved_amount_that_covers_the_ledger_cap():
-    grant = real_gate.issue_grant(
-        approve_usd="1",
-        split="dev",
-        case_ids=["d-1"],
-        known_ids=["d-1"],
-        run_id="r",
-        preflight=real_gate.PreflightRecord("r", D("1"), "dev", frozenset({"d-1"}), D("0.01")),
-        environ={real_gate.ENV_NAME: "1"},
-    )
+    grant = real_grant_for([new_case("d-1")])
     cases = [new_case("d-1")]
     unlimited = Ledger((Scope.RUN,))  # 기본 상한 2달러
     with real_gate.real_grant_scope(grant):

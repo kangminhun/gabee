@@ -148,7 +148,14 @@ def _check_real_request(args: argparse.Namespace, mode: str) -> Decimal:
             f"--{mode} 는 {'·'.join(real_gate.ALLOWED_SPLITS)} 분할만 쓴다(val·test·all 의 실제 호출은 이번 단계에서 금지, 받은 값: {args.split})",
         )
     try:
-        real_gate.check_request(approve_usd=approve, split=args.split, case_ids=args.case or ())
+        real_gate.check_request(
+            approve_usd=approve,
+            split=args.split,
+            case_ids=args.case or (),
+            repeat=max(args.repeat, 1),  # 1 미만은 아래 공통 검사가 USAGE 로 거부한다
+            require_env=mode
+            == "real",  # --preflight 는 실호출이 아니라 환경변수가 없어도 점검을 돈다(점검표가 알려 준다)
+        )
     except real_gate.RealGateRefused as e:
         raise Refusal(REFUSED, f"--{mode}: {e}") from None
     return approve
@@ -393,6 +400,7 @@ def _run_preflight(
         ledger=_estimate_ledger(args, plan, results),
         scripts=dev_scripts.scripts_for(split),
         stage=args.stage,
+        require_env=plan.mode == "real",
     )
     return preflight.run_preflight(inp)
 
@@ -428,11 +436,18 @@ def _execute(
                 known_ids={getattr(i, "case", i).id for i in _known_items(args, plan.splits[0])},
                 run_id=plan.run_id,
                 preflight=record,
+                content_hash=runner.case_fingerprint(
+                    _load(args, plan, plan.splits[0], plan.run_id)
+                ),
+                repeat=plan.repeat,
                 results_root=results,
             )
         except real_gate.RealGateRefused as e:
             out(f"거부: {e}")
             return REFUSED
+        except Refusal as e:
+            out(f"거부: {e.message}")
+            return e.code
     exit_code = OK
     commit, phash = _git_commit(), _prompt_hash()
     command_spent = Decimal(0)  # 이 명령에서 앞선 분할이 쓴 금액(승인 금액은 명령 전체에서 하나다)

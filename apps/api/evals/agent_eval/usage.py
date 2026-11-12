@@ -14,6 +14,7 @@ Exception 이 아니다. 실행기는 사례 반복에서 `RunHalted` 를 잡아
 프로세스 전체에서 바뀌므로 측정 중에 다른 스레드가 하는 호출도 센다. 한 번의 `post_messages`(재시도 켜짐)는 한 호출로 센다.
 """
 
+import inspect
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -58,9 +59,37 @@ def estimate_input_tokens(body: dict, chars_per_token: int = 1) -> int:
 
 
 @contextmanager
+def retries_off() -> Iterator[None]:
+    """실호출 세션 동안 전송 재시도를 끈다(운영 코드는 그대로, 평가 계층에서 `retry=False` 로 바꿔 부른다).
+
+    앱의 탭 Agent(`agent._post`)와 `doc_ai` 는 `post_messages(retry=True)` 로 불러 429·5xx·연결 오류에 한 번 더 부른다. 재시도로 서버가 처리한 앞선 시도는 측정기가
+    비용을 기록하지 못하므로, 논리 호출 1회 = 전송 1회로 만들어 기록을 정확하게 한다. 영향: 일시적인 오류가 나면 그 사례는 재시도 없이 오류로 끝난다.
+    전송 함수가 `retry` 인자(또는 **kwargs)를 받지 않으면(시험의 가짜) 그대로 둔다. 끝나면 반드시 원래 함수로 되돌린다."""
+    inner = transport.post_messages
+    params = inspect.signature(inner).parameters
+    accepts = "retry" in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
+
+    def no_retry(body: dict, **kwargs):
+        if accepts:
+            kwargs["retry"] = False
+        return inner(body, **kwargs)
+
+    transport.post_messages = no_retry if accepts else inner
+    try:
+        yield
+    finally:
+        transport.post_messages = inner
+
+
+@contextmanager
 def meter_llm_calls(
-    ledger: Ledger | None = None, case_id: str = "", repeat: int = 0
+    ledger: Ledger | None = None,
+    case_id: str = "",
+    repeat: int = 0,
+    record_failures: bool = False,
 ) -> Iterator[UsageMeter]:
+    """`record_failures`(실호출 전용): 전송이 예외로 끝나 응답을 못 받은 호출도 서버가 과금했을 수 있으므로 최악 비용(입력 추정 + `max_tokens` 출력)으로
+    기록장에 더하고 `unconfirmed` 로 표시한다. 가짜 모드는 켜지 않는다(대본 바닥남은 비용이 없다)."""
     meter = UsageMeter()
     real = transport.post_messages
 
@@ -75,6 +104,18 @@ def meter_llm_calls(
             payload = real(body, **kwargs)
         except BaseException:
             meter.calls.append(CallRecord(model, 0, 0, False))
+            if ledger is not None and record_failures:
+                try:  # 사용량을 모르는 실패: 보수적으로 기록한다(기록이 상한을 넘겨도 원래 예외를 그대로 올린다)
+                    ledger.record(
+                        case_id,
+                        repeat,
+                        model,
+                        estimate_input_tokens(body),
+                        int(body["max_tokens"]),
+                        unconfirmed=True,
+                    )
+                except (BudgetExceeded, ValueError, KeyError):
+                    pass
             raise
         tokens_in, tokens_out = transport.usage_of(payload)
         used = str(payload.get("model") or model)

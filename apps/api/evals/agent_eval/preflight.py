@@ -80,6 +80,7 @@ class PreflightInput:
     ledger: Ledger
     scripts: Mapping[str, Any] = field(default_factory=dict)  # 가짜 점검 실행용 사례별 대본(dev)
     stage: str = "other"
+    require_env: bool = False  # --real 은 허가용 환경변수가 필수. --preflight 는 없어도 점검을 돌린다(그 항목만 '실호출 시 필요')
 
 
 @dataclass
@@ -108,19 +109,24 @@ class PreflightReport:
 
 
 # ---------- 개별 점검 ----------
-def _check_key() -> Check:
+def _check_key(require_env: bool = False) -> Check:
     from app.shared.config import settings
 
-    has = bool(settings.anthropic_api_key)
-    if not has:
+    name = "API 키·설정 로딩·허가 환경변수"
+    if not settings.anthropic_api_key:
+        return Check(1, name, FAIL, "서버 설정에 ANTHROPIC_API_KEY 가 없어 실제 모델을 쓸 수 없다")
+    base = "ANTHROPIC_API_KEY 있음(값은 출력하지 않는다), 설정 로딩 성공"
+    if real_gate.env_allows():
+        return Check(1, name, PASS, f"{base}, 환경변수 {real_gate.ENV_NAME} 설정됨")
+    if require_env:
         return Check(
-            1,
-            "API 키·설정 로딩",
-            FAIL,
-            "서버 설정에 ANTHROPIC_API_KEY 가 없어 실제 모델을 쓸 수 없다",
+            1, name, FAIL, f"{base}, 환경변수 {real_gate.ENV_NAME}=1 이 없다(--real 에 필수)"
         )
     return Check(
-        1, "API 키·설정 로딩", PASS, "ANTHROPIC_API_KEY 있음(값은 출력하지 않는다), 설정 로딩 성공"
+        1,
+        name,
+        WARN,
+        f"{base}, 환경변수 {real_gate.ENV_NAME}=1 은 아직 없다(실호출 시 필요, 이 점검은 실호출이 아니라 계속한다)",
     )
 
 
@@ -366,7 +372,8 @@ def _fake_pass(inp: PreflightInput) -> tuple[Check, list[dict], int]:
             name,
             PASS,
             f"가짜 전송으로 사례 {len(inp.items)}건·본문 {len(bodies)}개 점검(실제 전송 0회): 키·인증 헤더 문자열 없음, model·max_tokens 일치, "
-            f"비공개 문자열 0건(질문에 이미 있는 글 {skipped}건 제외), 고위험 탐지 0건(탐지 종류 {shown}), 추정 입력 토큰 최대 {max_in}",
+            f"비공개 문자열 0건(질문에 이미 있는 글 {skipped}건 제외), 고위험 탐지 0건(탐지 종류 {shown}), 추정 입력 토큰 최대 {max_in}. "
+            "한계: 가짜 대본이 정한 경로의 본문만 본다(실제 모델이 다른 도구·인자를 고르면 달라진다), 개인정보 탐지는 이 환경의 NER 설정을 따르고(NER 은 3번이 따로 확인), 첫 실호출에서 실제 본문 길이·model·max_tokens 를 usage 로 확인한다",
         ),
         bodies,
         max_in,
@@ -506,11 +513,49 @@ def _check_cases(inp: PreflightInput) -> Check:
     return Check(7, name, PASS, head + ", 모두 읽기 전용·실호출 가능\n" + "\n".join(rows))
 
 
-def estimate_worst_case(
-    model: str, cases: int, repeats: int, steps: int, tokens_in: int, max_tokens: int
+def sub_agent_steps() -> int:
+    """하위 Agent 도구 루프의 호출 상한: `agent.run_agent` 의 `max_steps` 기본값(정산·소통 Agent 가 쓴다)."""
+    import inspect
+
+    from app.shared.llm import agent
+
+    return int(inspect.signature(agent.run_agent).parameters["max_steps"].default)
+
+
+def _calls_per_ask(tool: str, sub: int) -> int:
+    """메인이 `ask_*` 도구 하나를 한 번 부를 때 하위 Agent 가 모델을 부르는 최대 횟수(코드에서 읽은 구조):
+    정산(`ask_billing`)은 `run_agent` 루프 `sub` 회, 소통(`ask_family_chat`)은 같은 루프에 단계마다 대화 분석(`complete_json`) 1회가 더해질 수 있어 `2*sub` 회,
+    일정(`ask_schedule`)은 `schedule/agent/chat.py` 의 구조화 출력 1회."""
+    return {"ask_billing": sub, "ask_family_chat": 2 * sub, "ask_schedule": 1}.get(tool, sub)
+
+
+def structural_max_calls() -> int:
+    """질문 하나가 모델을 부르는 **구조적 이론 최대**(정보용, 사전 거부 기준이 아니다).
+
+    = 메인 단계 상한(`rag_chat.MAX_STEPS`) + 답 검증 1회(`verify`) + (도구를 쓸 수 있는 메인 단계 수 MAX_STEPS-1) x (메인이 `ask_*` 를 한 단계에 하나씩 모두 부를 때
+    하위 Agent 호출 합). 같은 `ask_*` 를 한 단계에 여러 번 부르는 경우와 하위 Agent 의 도구 안 호출은 더 있을 수 있다(이 값도 증명된 상한은 아니다)."""
+    from app.features.ai_assistant.knowledge import rag_chat
+
+    from .write_tools import READ_TOOLS
+
+    sub = sub_agent_steps()
+    asks = [t for t in sorted(READ_TOOLS["main"]) if t.startswith("ask_")]
+    per_round = sum(_calls_per_ask(t, sub) for t in asks)
+    return int(rag_chat.MAX_STEPS) + 1 + (int(rag_chat.MAX_STEPS) - 1) * per_round
+
+
+def main_loop_worst(
+    model: str, cases: int, repeats: int, tokens_in: int, max_tokens: int
 ) -> Decimal:
-    """보수적 최악 비용: 사례 x 반복 x 단계 상한 x call_cost(입력, max_tokens)."""
-    return cases * repeats * steps * call_cost(model, tokens_in, max_tokens)
+    """메인 루프 기준 최악 상한(하위 Agent 호출 포함 안 함): 사례 x 반복 x (메인 단계 상한 + 답 검증 1) x call_cost(입력, max_tokens). 사전 거부 기준이다."""
+    return cases * repeats * (_max_steps() + 1) * call_cost(model, tokens_in, max_tokens)
+
+
+def structural_worst_case(
+    model: str, cases: int, repeats: int, tokens_in: int, max_tokens: int
+) -> Decimal:
+    """구조적 이론 최대 호출 수 기준 비용(정보용, 거부하지 않는다)."""
+    return cases * repeats * structural_max_calls() * call_cost(model, tokens_in, max_tokens)
 
 
 def _check_cost(inp: PreflightInput, measured_in: int) -> tuple[Check, Decimal | None]:
@@ -532,30 +577,33 @@ def _check_cost(inp: PreflightInput, measured_in: int) -> tuple[Check, Decimal |
         return Check(8, name, FAIL, f"추정 비용이 예산 상한을 넘는다: {e}"), None
     steps = _max_steps()
     tin = max(inp.tokens_in, measured_in)
-    worst = estimate_worst_case(inp.model, n, inp.repeat, steps, tin, settings.anthropic_max_tokens)
-    calls = n * inp.repeat * steps
+    tout = settings.anthropic_max_tokens
+    loop_worst = main_loop_worst(inp.model, n, inp.repeat, tin, tout)
+    theory_calls = structural_max_calls()
+    theory = structural_worst_case(inp.model, n, inp.repeat, tin, tout)
+    gate = max(
+        basic, loop_worst
+    )  # 사전 거부 기준: 기본 가정 추정과 메인 루프 기준 최악 상한 중 큰 값
     lines = [
         f"기본 가정 추정 {format(basic, 'f')} USD(사례 {n} x 반복 {inp.repeat} x 사례당 {inp.calls_per_case}회, 호출당 {inp.tokens_in}/{inp.tokens_out} 토큰)",
-        f"보수적 최악 {format(worst, 'f')} USD = 사례 {n} x 반복 {inp.repeat} x 단계 상한 {steps} = 호출 {calls}회 x "
-        f"(입력 {tin} 토큰 + 출력 {settings.anthropic_max_tokens} 토큰[max_tokens]) 단가",
-        f"승인 금액 {format(inp.approve, 'f')} USD, 단가 출처는 cost.PRICE_SOURCE",
-    ]
-    over = [
-        label
-        for label, value in (("기본 가정 추정", basic), ("보수적 최악", worst))
-        if value > inp.approve
+        f"메인 루프 기준 최악 상한(하위 Agent 호출 포함 안 함) {format(loop_worst, 'f')} USD = 사례 {n} x 반복 {inp.repeat} x (메인 단계 상한 {steps} + 답 검증 1) = 호출 "
+        f"{n * inp.repeat * (steps + 1)}회 x (입력 {tin} 토큰 + 출력 {tout} 토큰[max_tokens]) 단가",
+        f"구조적 이론 최대(정보용, 거부 기준 아님) {format(theory, 'f')} USD = 질문당 최대 {theory_calls}회(메인 {steps} + 검증 1 + 도구 단계 {steps - 1} x 하위 Agent 합) x 사례 {n} x 반복 {inp.repeat}",
+        f"승인 금액 {format(inp.approve, 'f')} USD, 사전 거부 기준값 {format(gate, 'f')} USD(위 기본 가정 추정과 메인 루프 기준 최악 상한 중 큰 값), 단가 출처는 cost.PRICE_SOURCE",
+        "하드 보장은 실행 중 호출 직전 검사다: 이번 호출의 최악 비용(입력 추정 + max_tokens)이 잔여 예산을 넘으면 그 호출을 시작하지 않는다 -> 총지출은 승인액을 한 호출의 최악 비용 이상 넘지 않는다.",
+        "사전 점검 통과가 '중간에 예산 중단이 없다'를 보장하지는 않는다(구조적 이론 최대가 승인 금액을 넘으면 중단될 수 있다).",
     ]
     try:
-        inp.ledger.check_estimate(worst)
+        inp.ledger.check_estimate(gate)
     except BudgetExceeded as e:
         return Check(
-            8, name, FAIL, "\n".join([*lines, f"보수적 최악 비용이 예산 상한을 넘는다: {e}"])
-        ), worst
-    if over:
+            8, name, FAIL, "\n".join([*lines, f"사전 거부 기준값이 예산 상한을 넘는다: {e}"])
+        ), gate
+    if gate > inp.approve:
         return Check(
-            8, name, FAIL, "\n".join([*lines, f"{'·'.join(over)} 비용이 승인 금액보다 크다: 거부"])
-        ), worst
-    return Check(8, name, PASS, "\n".join(lines)), worst
+            8, name, FAIL, "\n".join([*lines, "사전 거부 기준값이 승인 금액보다 크다: 거부"])
+        ), gate
+    return Check(8, name, PASS, "\n".join(lines)), gate
 
 
 def _git_ignored(path: Path) -> tuple[bool | None, str]:
@@ -634,7 +682,7 @@ def run_preflight(inp: PreflightInput) -> PreflightReport:
         if isinstance(result, Check):
             report.checks.append(result)
 
-    add(run(1, "API 키·설정 로딩", _check_key))
+    add(run(1, "API 키·설정 로딩·허가 환경변수", lambda: _check_key(inp.require_env)))
     add(run(2, "모델명·API 설정 일치", lambda: _check_model(inp.model)))
     add(run(3, "NER 필수 모드 초기화·추론", _check_ner))
     four = run(
@@ -663,8 +711,18 @@ def run_preflight(inp: PreflightInput) -> PreflightReport:
     add(run(9, "결과 저장 위치·Git 추적 제외", lambda: _check_results(inp)))
     report.checks.sort(key=lambda c: c.no)
     if report.ok and report.worst_case is not None:
+        from . import runner
+
         ids = frozenset(_id_of(i) for i in inp.items)
-        report.record = PreflightRecord(inp.run_id, inp.approve, inp.split, ids, report.worst_case)
+        report.record = real_gate._mint_preflight(
+            inp.run_id,
+            inp.approve,
+            inp.split,
+            ids,
+            report.worst_case,
+            runner.case_fingerprint(inp.items),
+            inp.repeat,
+        )
     return report
 
 

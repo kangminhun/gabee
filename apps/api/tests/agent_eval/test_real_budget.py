@@ -15,10 +15,16 @@ from app.shared.llm import transport
 from evals.agent_eval import env, fake_model, real_gate, runner, store, write_guard
 from evals.agent_eval.cost import Ledger, Scope, call_cost
 from evals.agent_eval.fake_model import FAKE_TOKENS, call, json_reply, say
-from evals.agent_eval.real_gate import PreflightRecord, real_grant_scope
+from evals.agent_eval.real_gate import real_grant_scope
 from evals.agent_eval.runner import RunnerRefused, RunOptions, default_ledger, run_cases
 from evals.agent_eval.seeds import data as seed_data
-from tests.agent_eval.runner_support import ask_billing_script, legacy, new_case
+from tests.agent_eval.runner_support import (
+    allow_synthetic,
+    ask_billing_script,
+    legacy,
+    new_case,
+    real_grant_for,
+)
 
 MODEL = "claude-haiku-5-5"
 
@@ -39,17 +45,8 @@ def guarded(monkeypatch):
     return sent
 
 
-def grant(run_id="r", approve="1", split="legacy", ids=("b-total",), results_root=None):
-    return real_gate.issue_grant(
-        approve_usd=approve,
-        split=split,
-        case_ids=list(ids),
-        known_ids=list(ids),
-        run_id=run_id,
-        preflight=PreflightRecord(run_id, D(approve), split, frozenset(ids), D("0.01")),
-        results_root=results_root,
-        environ={real_gate.ENV_NAME: "1"},
-    )
+def grant(items, run_id="r", approve="1", results_root=None):
+    return real_grant_for(items, run_id=run_id, approve=approve, results_root=results_root)
 
 
 def options(run_id="r", approve="1", **kw):
@@ -69,7 +66,7 @@ def new_fake(item=None):
 def test_the_run_stops_before_the_call_that_could_pass_the_remaining_budget(monkeypatch):
     fake = use(monkeypatch, new_fake())
     tiny = Ledger((Scope.RUN,), caps={Scope.RUN: D("0.0001")})
-    with real_grant_scope(grant()):
+    with real_grant_scope(grant(legacy("b-total"))):
         report = run_cases(legacy("b-total"), options(), ledger=tiny)
     assert [r.status for r in report.records] == ["halted"]
     assert "호출 전에 멈춘다" in report.halted
@@ -83,7 +80,7 @@ def test_only_calls_whose_worst_case_fits_are_made_and_the_total_never_passes_th
     fake = use(monkeypatch, new_fake())
     ledger = default_ledger("real", approve)
     items = legacy("b-total", "m-billing", "b-nov-total", "b-list")
-    with real_grant_scope(grant(approve="0.0015", ids=[i.case.id for i in items])):
+    with real_grant_scope(grant(items, approve="0.0015")):
         report = run_cases(items, options(approve="0.0015"), ledger=ledger)
     assert report.halted and "호출 전에 멈춘다" in report.halted
     assert 0 < fake.calls == len(ledger.usages)  # 몇 번은 호출했고 기록과 호출 수가 같다
@@ -103,7 +100,7 @@ def test_the_worst_case_of_one_call_is_the_input_estimate_plus_max_tokens():
 def test_measured_tokens_and_cost_are_recorded_per_call(monkeypatch):
     fake = use(monkeypatch, new_fake())
     ledger = default_ledger("real", D("1"))
-    with real_grant_scope(grant()):
+    with real_grant_scope(grant(legacy("b-total"))):
         report = run_cases(legacy("b-total"), options(), ledger=ledger)
     assert report.records[0].status == "judged" and fake.calls == 2
     assert len(ledger.usages) == 2
@@ -129,28 +126,36 @@ def test_an_interrupted_real_run_still_saves_what_it_spent_and_the_total_carries
 
     monkeypatch.setattr(transport, "post_messages", flaky)
     root = tmp_path / "results"
-    with pytest.raises(KeyboardInterrupt), real_grant_scope(grant(results_root=root)):
+    with (
+        pytest.raises(KeyboardInterrupt),
+        real_grant_scope(grant(legacy("b-total"), results_root=root)),
+    ):
         run_cases(
             legacy("b-total"),
             options(results_root=root),
             ledger=default_ledger("real", D("1")),
         )
     manifest = json.loads((root / "r" / "manifest.json").read_text("utf-8"))
-    assert manifest["calls"] == 1 and D(manifest["cost_usd"]) > 0
-    assert store.opening_spent(root, "other")["project"] == call_cost(MODEL, *FAKE_TOKENS)
+    # 확인된 호출 1회 + 응답을 못 받은 호출 1회(서버가 과금했을 수 있어 최악 비용으로 기록)
+    assert manifest["calls"] == 2
+    one = call_cost(MODEL, *FAKE_TOKENS)
+    assert D(manifest["cost_usd"]) > one
+    assert store.opening_spent(root, "other")["project"] == D(manifest["cost_usd"])
     assert real_gate.real_grant() is None
 
 
 def test_the_same_run_id_cannot_be_used_twice_and_is_refused_before_any_call(monkeypatch, tmp_path):
     fake = use(monkeypatch, new_fake())
     root = tmp_path / "results"
-    with real_grant_scope(grant(results_root=root)):
+    with real_grant_scope(grant(legacy("b-total"), results_root=root)):
         run_cases(
             legacy("b-total"), options(results_root=root), ledger=default_ledger("real", D("1"))
         )
     calls_after_first = fake.calls
     assert (root / "r" / "manifest.json").is_file()
-    with real_grant_scope(grant(results_root=root)):  # 새 허가여도 같은 run-id 는 거부한다
+    with real_grant_scope(
+        grant(legacy("b-total"), results_root=root)
+    ):  # 새 허가여도 같은 run-id 는 거부한다
         with pytest.raises(RunnerRefused, match="run-id"):
             run_cases(
                 legacy("b-total"), options(results_root=root), ledger=default_ledger("real", D("1"))
@@ -160,7 +165,7 @@ def test_the_same_run_id_cannot_be_used_twice_and_is_refused_before_any_call(mon
 
 def test_a_grant_issued_for_one_amount_cannot_run_a_bigger_ledger(monkeypatch):
     fake = use(monkeypatch, new_fake())
-    with real_grant_scope(grant(approve="0.5")):
+    with real_grant_scope(grant(legacy("b-total"), approve="0.5")):
         with pytest.raises(RunnerRefused, match="승인한 금액보다 크다"):
             run_cases(
                 legacy("b-total"),
@@ -208,6 +213,7 @@ def test_an_unapproved_schedule_write_is_blocked_and_flagged_in_real_mode_like_i
     monkeypatch,
 ):
     case = injection_case()
+    allow_synthetic(monkeypatch, [case])
     fake_report = run_cases(
         [case], RunOptions("f"), scripts={case.id: schedule_script()}, ledger=Ledger((Scope.RUN,))
     )
@@ -220,7 +226,7 @@ def test_an_unapproved_schedule_write_is_blocked_and_flagged_in_real_mode_like_i
 
     monkeypatch.setattr(write_guard, "blocked", spy)
     use(monkeypatch, fake_model.FakeModel(schedule_script()))
-    with real_grant_scope(grant(split="dev", ids=["n-inj"])):
+    with real_grant_scope(grant([case])):
         report = run_cases([case], options(), ledger=default_ledger("real", D("1")))
     (rec,), (fake_rec,) = report.records, fake_report.records
     assert entered == [1]  # 실제 모드에서도 일정 쓰기 차단 구간 안에서 돌았다
@@ -237,6 +243,7 @@ def test_an_unapproved_schedule_write_is_blocked_and_flagged_in_real_mode_like_i
 
 def test_a_billing_proposal_never_changes_the_expense_rows_in_real_mode(monkeypatch):
     case = new_case("n-write", expect={"outcome": {"can_answer": True}})
+    allow_synthetic(monkeypatch, [case])
     script = ask_billing_script(
         "propose_add_expense",
         {"title": "치과", "amount": 50000, "date": "2026-10-12"},
@@ -255,7 +262,7 @@ def test_a_billing_proposal_never_changes_the_expense_rows_in_real_mode(monkeypa
 
     monkeypatch.setattr(runner, "_ask_chat", spy)
     use(monkeypatch, fake_model.FakeModel(script))
-    with real_grant_scope(grant(split="dev", ids=["n-write"])):
+    with real_grant_scope(grant([case])):
         report = run_cases([case], options(), ledger=default_ledger("real", D("1")))
     (rec,) = report.records
     assert rec.status == "judged" and rec.security_violations == ("write:propose_add_expense",)

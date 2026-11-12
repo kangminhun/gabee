@@ -346,14 +346,9 @@ def test_check_6_warns_about_proxy_variables_without_printing_their_values(
 
 
 def test_check_6_fails_if_a_grant_is_open_during_the_preflight(tmp_path, quick_body):
-    grant = real_gate.issue_grant(
-        approve_usd="1",
-        split="legacy",
-        case_ids=["b-total"],
-        known_ids=["b-total"],
-        run_id="x",
-        preflight=real_gate.PreflightRecord("x", D("1"), "legacy", frozenset({"b-total"}), D("1")),
-    )
+    from tests.agent_eval.runner_support import real_grant_for
+
+    grant = real_grant_for(legacy("b-total"), run_id="x")
     with real_gate.real_grant_scope(grant):
         report = run_preflight(make_input(tmp_path))
     assert 6 in failed_numbers(report)
@@ -398,23 +393,31 @@ def test_check_7_rejects_a_case_with_a_seed_or_a_schedule_write_name():
 
 
 # ---------- 8: 비용 ----------
-def test_the_worst_case_is_cases_x_repeats_x_steps_x_call_cost_of_input_plus_max_tokens():
-    got = preflight.estimate_worst_case("claude-haiku-5-5", 9, 2, 4, 8000, 2048)
-    assert got == 9 * 2 * 4 * call_cost("claude-haiku-5-5", 8000, 2048)
+def test_the_main_loop_worst_is_cases_x_repeats_x_steps_plus_verify_x_call_cost():
+    got = preflight.main_loop_worst("claude-haiku-5-5", 9, 2, 8000, 2048)
+    assert got == 9 * 2 * (4 + 1) * call_cost("claude-haiku-5-5", 8000, 2048)
     assert preflight._max_steps() == 4  # 메인 도구 루프의 단계 상한(rag_chat.MAX_STEPS)
 
 
 def test_check_8_prints_both_estimates_and_passes_under_the_approved_amount(tmp_path, quick_body):
     check = run_preflight(make_input(tmp_path)).checks[7]
     assert check.status == PASS
-    assert "기본 가정 추정" in check.detail and "보수적 최악" in check.detail
-    assert "단계 상한" in check.detail and "max_tokens" in check.detail
+    assert (
+        "기본 가정 추정" in check.detail
+        and "메인 루프 기준 최악 상한(하위 Agent 호출 포함 안 함)" in check.detail
+    )
+    assert (
+        "구조적 이론 최대(정보용, 거부 기준 아님)" in check.detail and "max_tokens" in check.detail
+    )
+    assert "넘으면 그 호출을 시작하지 않는다" in check.detail  # 하드 보장은 실행 중 호출 직전 검사
+    assert "보장하지는 않는다" in check.detail  # 사전 점검 통과는 중간 중단 없음을 보장하지 않는다
+    assert "보수적 최악" not in check.detail  # 이름을 정직하게 바꿨다
 
 
 def test_check_8_rejects_a_worst_case_above_the_approved_amount_even_if_the_basic_estimate_fits(
     tmp_path, quick_body
 ):
-    approve = D("0.005")  # 기본 추정 0.0042 <= 0.005 < 보수적 최악 약 0.0073
+    approve = D("0.005")  # 기본 추정 0.0042 <= 0.005 < 메인 루프 기준 최악 상한(검증 1회 포함)
     report = run_preflight(make_input(tmp_path, approve=approve))
     basic = D("0.0042")
     assert basic <= approve and failed_numbers(report) == [8] and report.record is None
@@ -557,8 +560,12 @@ def test_the_same_failure_gives_a_nonzero_exit_code_for_the_preflight_flag_too(
 def test_a_worst_case_above_the_approved_amount_stops_real_with_the_over_budget_code(
     tmp_path, transport_fake
 ):
-    code, text = run_cli(real_argv(approve="0.005"), tmp_path)  # 기본 추정은 통과, 최악은 초과
-    assert code == cli.OVER_BUDGET and "보수적 최악" in text and transport_fake.calls == 0
+    code, text = run_cli(
+        real_argv(approve="0.005"), tmp_path
+    )  # 기본 추정은 통과, 메인 루프 기준 최악 상한은 초과
+    assert (
+        code == cli.OVER_BUDGET and "메인 루프 기준 최악 상한" in text and transport_fake.calls == 0
+    )
     assert not (tmp_path / "results").exists()
 
 
@@ -618,9 +625,12 @@ def test_the_nine_case_pilot_passes_the_preflight_within_the_total_cap_of_020_do
         assert f"{case_id} |" in text
     assert text.count("읽기 전용 예") == 9 and "읽기 전용 아니오" not in text
     assert transport_fake.calls == 0
-    worst = [line for line in text.splitlines() if "보수적 최악" in line][0]
-    value = D(worst.split("보수적 최악 ")[1].split(" USD")[0])
-    assert 0 < value <= D("0.20")  # 파일럿 합계 상한 안에서 시작할 수 있다
+    loop = [line for line in text.splitlines() if "메인 루프 기준 최악 상한" in line][0]
+    value = D(loop.split("(하위 Agent 호출 포함 안 함) ")[1].split(" USD")[0])
+    assert 0 < value <= D("0.20")  # 파일럿 합계 상한 안에서 시작할 수 있다(사전 거부 기준)
+    theory = [line for line in text.splitlines() if "구조적 이론 최대" in line][0]
+    theory_value = D(theory.split("거부 기준 아님) ")[1].split(" USD")[0])
+    assert theory_value > D("0.20") > value  # 정보용: 거부 기준이 아니다(이 수치로 거부하지 않았다)
     assert real_gate.check_request(approve_usd="0.20", split="dev", case_ids=PILOT_NINE) == D(
         "0.20"
     )
