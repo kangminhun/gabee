@@ -69,22 +69,19 @@ def pg_flow(pg16, monkeypatch, tmp_path):  # noqa: F811
     file_service.upload_limiter._failures.clear()
     photo_service.upload_limiter._failures.clear()
     photo_service.library_limiter._failures.clear()
-    embedding.set_embedder(Hashing384())
+    old_embedder = embedding._embedder  # 시험 뒤 원래 상태(아직 안 읽은 상태 포함)로 되돌린다
     old_processors = files.processors
-    files.processors = files.Processors(ocr=ScriptedOcr(NOTICE_LINES))
-    app.dependency_overrides[shared_db.get_db] = override
     try:
+        embedding.set_embedder(Hashing384())
+        files.processors = files.Processors(ocr=ScriptedOcr(NOTICE_LINES))
+        app.dependency_overrides[shared_db.get_db] = override
         with TestClient(app) as client:
             yield client, pg16
     finally:
         app.dependency_overrides.pop(shared_db.get_db, None)
         files.processors = old_processors
-        embedding.set_embedder(None)
+        embedding.set_embedder(old_embedder)
         engine.dispose()
-
-
-def _group_id(client, headers) -> str:
-    return client.get(f"{P}/me", headers=headers).json()["active_group_id"]
 
 
 def _library_rows(pg, group_id):
@@ -110,7 +107,8 @@ def test_document_photo_flows_from_upload_to_search_to_delete_on_postgres(pg_flo
     owner, guest, group = _family(client)
     gid = group["id"]
     stranger = account(client, "other_park")  # 다른 가족: 같은 문서가 보이면 안 된다
-    client.post(f"{P}/groups", json={"name": "남의 가족"}, headers=stranger)
+    r = client.post(f"{P}/groups", json={"name": "남의 가족"}, headers=stranger)
+    assert r.status_code in (200, 201), r.text
 
     # 1) 문서 사진을 올리면 등록되고 벡터 조각이 만들어진다
     msg = _send_photo(client, owner)
@@ -140,13 +138,7 @@ def test_document_photo_flows_from_upload_to_search_to_delete_on_postgres(pg_flo
         assert r.status_code == 204, r.text
     assert _library_rows(pg, gid) == (0, 0, 0)
     for table in ("messages", "message_attachments", "knowledge_items", "knowledge_chunks"):
-        ((n,),) = (
-            rows(pg, f"SELECT count(*) FROM {table} WHERE group_id = %s", gid)
-            if table != "message_attachments"
-            else rows(
-                pg,
-                "SELECT count(*) FROM message_attachments WHERE message_id IN (SELECT id FROM messages WHERE group_id = %s)",
-                gid,
-            )
-        )
+        ((n,),) = rows(pg, f"SELECT count(*) FROM {table} WHERE group_id = %s", gid)
         assert n == 0, table
+    ((n,),) = rows(pg, "SELECT count(*) FROM groups WHERE id = %s", gid)
+    assert n == 0, "groups"
