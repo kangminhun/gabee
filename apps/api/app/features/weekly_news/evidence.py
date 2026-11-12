@@ -54,7 +54,7 @@ FALLBACK_TITLE = "이번 주 우리 가족"
 
 # 기사 모드(헤드라인·메인·단신). 기사는 재료 수보다 많을 수 없고 최대 MAX_ARTICLES 개다(메인 1 + 단신 최대 4).
 MAX_ARTICLES = 5
-MAX_HEADLINE = 30
+MAX_HEADLINE = 20
 # 분류는 모델이 정하지 않는다: 인용한 근거의 종류가 하나면 그 종류의 이름, 섞이면 MIXED_CATEGORY.
 CATEGORY_BY_KIND = {"event": "일정", "todo": "할 일", "document": "문서"}
 MIXED_CATEGORY = "가족 소식"
@@ -168,6 +168,9 @@ _SCHEDULE_PHRASE = re.compile(
 )
 # 가명 토큰(`[PERSON_1]`)은 복원하면 이름(2~4자)이 되므로 헤드라인 길이를 잴 때 짧게 센다(복원 뒤 검증에서 실제 길이로 다시 본다).
 _PSEUDONYM_TOKEN = re.compile(r"\[[A-Z]+_\d+\]")
+# 기사에 쓴 요일은 인용한 근거 날짜의 요일이어야 한다(모델이 엉뚱한 요일을 쓰지 못하게). '요일' 이 붙은 낱말만 요일로 본다.
+_WEEKDAY_WORD = re.compile(r"([월화수목금토일])요일")
+_WEEKDAY_LETTERS = "월화수목금토일"
 
 KINDS = ("event", "todo", "document")
 _ID_PREFIX = {"event": "e", "todo": "t", "document": "d"}
@@ -347,6 +350,12 @@ def _supported(text: str, cited: list[Source], names: list[str], counts: set[str
     return all(name not in folded_text or any(name in label for label in labels) for name in names)
 
 
+def _weekdays_ok(text: str, cited: list[Source]) -> bool:
+    """글에 나온 요일이 모두 인용한 근거 날짜의 요일(들) 안에 있는가. 요일을 쓰지 않았으면 True."""
+    allowed = {_WEEKDAY_LETTERS[s.date.weekday()] for s in cited}
+    return all(day in allowed for day in _WEEKDAY_WORD.findall(_fold(text)))
+
+
 def _quoted_out(text: str, cited: list[Source]) -> str:
     """근거 제목을 그대로 인용한 부분을 지운 비교용 사본(제목 속 낱말 때문에 멀쩡한 문장을 버리지 않으려고)."""
     rest = _fold(text)
@@ -393,7 +402,7 @@ def _check_headline(
     headline = _clean(raw)
     if not headline or len(_PSEUDONYM_TOKEN.sub("가나다", headline)) > MAX_HEADLINE:
         return None
-    if not _supported(headline, cited, names, counts):
+    if not _supported(headline, cited, names, counts) or not _weekdays_ok(headline, cited):
         return None
     if check_wording and (_claims_activity(headline, cited) or _states_relation(headline, cited)):
         return None
@@ -426,6 +435,8 @@ def _check_item(
         return None
     if not article_mode:
         return ValidatedItem(text=text, source_ids=unique_ids)
+    if not _weekdays_ok(text, cited):
+        return None
     if len(cited) > 1 and not _groupable(cited):
         return None
     if check_wording:
@@ -475,6 +486,8 @@ def _check_title(
         return FALLBACK_TITLE
     title = _clean(raw)
     if not title or len(title) > MAX_TEXT or not _supported(title, used, names, counts):
+        return FALLBACK_TITLE
+    if article_mode and not _weekdays_ok(title, used):
         return FALLBACK_TITLE
     if (
         article_mode
