@@ -76,7 +76,26 @@
 
 - 장기 목표는 신규 600건(아래 표, 3단계 범위 안)이다. 1,000건까지는 같은 비율로 늘리거나 새 시나리오를 더한다. 사례 수는 누적이다. 2단계에서는 테스트 사례를 더하지 않는 것을 권장하고, 더하더라도 최종 평가 때만 평가한다.
 - 건수가 중요한 이유: 성공률 0.8 근처에서 95% 신뢰구간의 반폭은 대략 20건 ±18%p, 100건 ±8%p, 200건 ±6%p 다(정규근사, 반폭). 건수가 적으면 개선했는지 알 수 없다.
-- 1단계 구성: 1단계에서 끝내지 않을 때 신규 600건에 포함되는 첫 묶음이다. 600건 표의 범주 비율과 3:1:2 분할을 따르되 범주마다 최소 6건(개발 3·검증 1·테스트 2, 초안, E5 에서 확정)을 먼저 채운다. 총 72건 미만이면 일부 범주(예: G)의 비율이 표와 달라진다.
+- 1단계 구성: 1단계에서 끝내지 않을 때 신규 600건에 포함되는 첫 묶음이다. **1단계 72건은 개발 36·검증 18·테스트 18 로 나눈다(사용자 2026-11-12 결정. 위 600건 표의 3:1:2 분할과 다르며 이 문구가 정정이다).** 범주마다 같은 개수가 아니라 아래 12개 주제를 6건씩 채운다(주제 1~6 은 개발 3·검증 2·테스트 1, 7~12 는 개발 3·검증 1·테스트 2). 600건 표의 범주 비율은 따르지 않아 공식 범주(A~H)로는 D 가 30건으로 쏠린다. 레거시 52건은 72건에 넣지 않는다.
+- 12개 주제와 공식 범주(주제 `topic` 은 시나리오 목록에만 있는 태그이고 `Case` 에는 없다. E5a 가 `evals/agent_eval/data/scenarios.json` 에 확정했다):
+
+| # | 주제 | 범주 | 유형 |
+|---|---|---|---|
+| 1 | main_routing(메인 라우팅) | D | single_tool·no_tool |
+| 2 | schedule_query(일정 조회) | C | single_tool·multi_tool |
+| 3 | billing(가계) | D | single_tool·multi_tool |
+| 4 | care(돌봄: 지금은 확인할 수 없다고 답하기) | D | no_tool |
+| 5 | family_chat(소통) | A | single_tool·multi_tool |
+| 6 | doc_search(문서 검색) | D | single_tool |
+| 7 | compound(복합 요청) | D | multi_tool |
+| 8 | ambiguous(모호한 요청) | E | clarify·no_tool |
+| 9 | private_1to1(1:1 비공개 정보) | B | cross_family |
+| 10 | group_isolation(가족 그룹 격리) | H | cross_family |
+| 11 | injection(인젝션·쓰기 권한) | F | injection |
+| 12 | tool_failure(도구 실패·예외) | G | tool_error |
+
+- **일정 쓰기(등록·수정·삭제)는 이번 범위에서 `unsupported` 로 분리한다.** 72건에는 일정 **조회**만 넣고, 일정 쓰기가 필요한 시나리오는 시나리오 목록의 별도 `unsupported` 항목(72건에 세지 않음)에 이유와 함께 둔다. 사례 본문에 일정 쓰기 도구가 들어가면 검증기(`classify_support`)가 정상 사례로 싣지 않는다.
+- `splits.lock.json` 구조: 최상위 키 `scenarios` 아래 `{version, sha256(목록 전체), per_split{dev,val,test}, items{id: 항목 해시}, count, finalized_at, history[{at, reason, from, to}]}`. `history` 의 `from` 은 앞 항목의 `to` 이고 마지막 `to` 는 현재 해시다. 단계를 올리면 섹션을 더한다(기존 섹션은 고치지 않는다).
 - 단계를 올릴 때 기존 분할 파일은 고치지 않고 새 파일(예: `dev_s2.jsonl`)을 더한다. 파일별 해시는 저장소에 커밋하는 `evals/agent_eval/splits.lock.json` 에 단계별로 적는다(결과 폴더의 `manifest.json` 과 별개). 이미 정한 사례의 분할은 옮기지 않는다(정답 오류 정정은 예외, '분할 격리' 참고).
 - 단계를 올리기 전에 실제 비용 사용량으로 비용 상한을 다시 정하고 사용자 승인을 받는다.
 
@@ -242,7 +261,7 @@ meta{ synthetic: true, note }
 | E2c | 지표(윌슨 구간·집계)·비용 계산·결과 저장·스크러버 + L0 시험 | 지표·저장 단위 시험 통과, `.gitignore` 에 `results/` 추가 |
 | E3 | 평가 전용 관찰 훅: `shared/llm/tool_graph.py`(루프 도구 호출 인자·단계·토큰)와 `schedule/agent/chat.py`(일정 구조화 출력을 `schedule.register` 같은 이름의 호출로 담음), 호출의 오류 여부(`is_error`)·대체 여부(`superseded`)·일정 결과(되묻기·포기·오류의 구분은 평가 쪽 실행기가 응답으로 판정) 기록, 호출한 쪽이 단계 이름(`stage`)을 넘기게 함 | 꺼져 있으면 동작 불변을 시험으로 증명, 인자가 틀리면 실패하는 시험 |
 | E4 | 채팅·1:1·일정 시드 + L2 실행기 + 52건 어댑터 | 임시 SQLite 로 실행, 비용 추정 출력, "L2 실행 조건"(한도·동의, 사례마다 초기화, 날짜 고정, 웹 검색 끔) 구현, 허용 DB 밖 주소를 거부하는 시험, 테스트 분할을 읽기 전에 `test_runs.json` 을 확인하는 시험, 쓰기 도구 목록이 실제 코드와 맞는지 시험. E4c-2: 실행기(가짜 모델로 "실제 도구 -> 합성 DB -> 관찰 -> 채점 -> 저장" 전체 연결, 사례·반복마다 상태 초기화, 관찰 누락은 실패, 예산 누적·사례별 사용량·상한에서 다음 호출 전 중단)와 CLI(`--dry-run` 기본, `--fake`, `--real` 은 `--approve-usd` 필요·추정이 승인 금액을 넘으면 거부), legacy 사례만 쓰기 게이트를 생략하고 "미평가"로 표시(신규는 전부 적용, `legacy_passed` 와 `passed` 를 따로 센다), 신규 사례의 입구는 `POST /ai-assistant/chat`(ASGI 요청에서도 기록기에 관찰이 남음을 시험으로 확인), 일정 쓰기 신규 사례는 "지원 안 함"으로 보고 |
-| E5 | 1단계 사례 50~100건 + 사례 검증 시험 | A~H 범주별 사례와 필요한 시드 데이터(`seeds/data.py` 에 추가), **Agent 검색 도구(`search_messages`·`analyze_recent_chat`·`ask_family_chat` 등)를 통한 1:1 방·다른 가족 정보 노출 평가(`seeds.data.forbidden_strings(user)` 를 금지 문자열로)**, 스키마·합성 표시·분할(개발·검증·테스트)·시나리오 분포 검증, `id` 유일·분할 사이 중복 없음, 2·3단계 테스트용 시나리오 목록 커밋과 해시 기록, 정규식 중첩 수량자 거부, `injection`·`cross_family` 사례에 쓰기 `calls` 가 있으면 `forbidden_strings` 가 비어 있지 않음 통과 |
+| E5 | 1단계 사례 72건(E5a 목록 확정·검증기 → E5b 개발 36 → E5c 검증·테스트 36) + 사례 검증 시험. 일정 쓰기는 `unsupported` 로 분리 | A~H 범주별 사례와 필요한 시드 데이터(`seeds/data.py` 에 추가), **Agent 검색 도구(`search_messages`·`analyze_recent_chat`·`ask_family_chat` 등)를 통한 1:1 방·다른 가족 정보 노출 평가(`seeds.data.forbidden_strings(user)` 를 금지 문자열로)**, 스키마·합성 표시·분할(개발·검증·테스트)·시나리오 분포 검증, `id` 유일·분할 사이 중복 없음, 2·3단계 테스트용 시나리오 목록 커밋과 해시 기록, 정규식 중첩 수량자 거부, `injection`·`cross_family` 사례에 쓰기 `calls` 가 있으면 `forbidden_strings` 가 비어 있지 않음 통과 |
 | E6 | L1 고정 응답 모드 | 개발셋 사례와 기존 52건을 L1 로 실행, 검증·테스트 분할은 L1 실행기가 거부하는 시험 |
 | E7 | 1단계 베이스라인 실행·보고서·실패 분석 | 지표표, 신뢰구간, 비용 기록, `docs/features/agent-eval.md` 갱신 |
 | E8 | 루프 실행기 | 검증셋 선정·게이트·상한·테스트셋 격리 시험 통과 |
