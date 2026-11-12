@@ -106,3 +106,64 @@ def test_the_chat_entrance_also_makes_no_real_call(no_real_http):
     case = new_case("n-net")
     report = run([case], scripts={"n-net": ask_billing_script()})
     assert report.records[0].status == "judged" and no_real_http == []
+
+
+def _loopback_listener():
+    """루프백에서 연결을 세는 가짜 프록시. 닿으면 accepted 가 늘어난다."""
+    import threading
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(5)
+    server.settimeout(0.3)
+    state = {"accepted": 0, "stop": False}
+
+    def loop():
+        while not state["stop"]:
+            try:
+                conn, _ = server.accept()
+            except (TimeoutError, OSError):
+                continue
+            state["accepted"] += 1
+            conn.close()
+
+    thread = threading.Thread(target=loop, daemon=True)
+    thread.start()
+
+    def close():
+        state["stop"] = True
+        thread.join(2)
+        server.close()
+
+    return server.getsockname()[1], state, close
+
+
+def test_a_loopback_proxy_cannot_carry_a_connection_outside_during_the_block(monkeypatch):
+    from evals.agent_eval import network
+
+    port, state, close = _loopback_listener()
+    try:
+        for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY"):
+            monkeypatch.setenv(name, f"http://127.0.0.1:{port}")
+        with network.block_network():
+            with pytest.raises(Exception):  # noqa: B017, PT011  어떤 오류든 좋다: 프록시에 닿지 않는 것이 요점이다
+                httpx.get("http://proxy-bypass.invalid/", timeout=1)
+            assert state["accepted"] == 0  # 루프백 프록시에 연결하지 않았다
+    finally:
+        close()
+
+
+def test_proxy_settings_come_back_after_the_block(monkeypatch):
+    import os
+    import urllib.request
+
+    import httpx._utils as httpx_utils
+
+    from evals.agent_eval import network
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    before = (urllib.request.getproxies, httpx_utils.getproxies)
+    with network.block_network():
+        assert "HTTPS_PROXY" not in os.environ and urllib.request.getproxies() == {}
+    assert os.environ["HTTPS_PROXY"] == "http://127.0.0.1:9"
+    assert (urllib.request.getproxies, httpx_utils.getproxies) == before

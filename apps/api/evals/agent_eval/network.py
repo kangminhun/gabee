@@ -6,16 +6,24 @@
 막는 곳(파이썬 수준): `socket.socket.connect`·`connect_ex`·`sendto`, `socket.getaddrinfo`·`gethostbyname`·`gethostbyname_ex`,
 asyncio 이벤트 루프의 `sock_connect`(Windows 기본 루프는 `socket.connect` 를 거치지 않는다). 이름 조회는 허용 밖이면 DNS 를 부르기 전에
 막고, 허용한 호스트가 돌려준 주소만 연결을 허용한다.
+프록시: 루프백 프록시(`HTTP_PROXY=http://127.0.0.1:포트`)를 거치면 루프백 허용만으로 바깥에 닿을 수 있어서, 차단 중에는 프록시 환경변수를 비우고 `urllib.request.getproxies`·
+`httpx._utils.getproxies`(Windows 레지스트리 프록시 포함)가 빈 값을 돌려주게 한다. 끝나면 되돌린다.
 못 막는 곳: C 확장이 직접 여는 소켓(예: libpq)과 이 프로세스가 아닌 다른 프로세스. DB 는 `env.check_process_boundary` 가 임시 SQLite 만
 허용해서 막고, 이 차단은 그 위에 한 겹을 더하는 것이다.
 """
 
 import ipaddress
+import os
 import socket
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 
 LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
+PROXY_ENV = tuple(
+    f"{n}{suffix}"
+    for n in ("http", "https", "all", "ftp", "no", "ws", "wss")
+    for suffix in ("_proxy", "_PROXY")
+)
 
 
 class NetworkBlocked(RuntimeError):
@@ -33,6 +41,26 @@ def _loops() -> list[type]:
     from asyncio import proactor_events, selector_events
 
     return [selector_events.BaseSelectorEventLoop, proactor_events.BaseProactorEventLoop]
+
+
+@contextmanager
+def _no_proxies() -> Iterator[None]:
+    """프록시 설정이 이 프로세스의 바깥 연결을 우회하지 못하게 한다(환경변수·레지스트리 모두 비운 것처럼)."""
+    import urllib.request
+
+    import httpx._utils as httpx_utils
+
+    saved_env = {n: os.environ.pop(n) for n in PROXY_ENV if n in os.environ}
+    saved_urllib = urllib.request.getproxies
+    saved_httpx = httpx_utils.getproxies
+    urllib.request.getproxies = lambda: {}
+    httpx_utils.getproxies = lambda: {}
+    try:
+        yield
+    finally:
+        urllib.request.getproxies = saved_urllib
+        httpx_utils.getproxies = saved_httpx
+        os.environ.update(saved_env)
 
 
 @contextmanager
@@ -91,6 +119,8 @@ def block_network(allow_hosts: Iterable[str] = ()) -> Iterator[None]:
 
         return call
 
+    proxies = _no_proxies()
+    proxies.__enter__()
     socket.getaddrinfo = guarded_getaddrinfo
     socket.gethostbyname = guarded_by_name(saved_funcs["gethostbyname"])
     socket.gethostbyname_ex = guarded_by_name(saved_funcs["gethostbyname_ex"])
@@ -101,6 +131,7 @@ def block_network(allow_hosts: Iterable[str] = ()) -> Iterator[None]:
     try:
         yield
     finally:
+        proxies.__exit__(None, None, None)
         for name, real in saved_funcs.items():
             setattr(socket, name, real)
         for name, real in saved_methods.items():

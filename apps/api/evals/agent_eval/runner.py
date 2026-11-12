@@ -821,7 +821,17 @@ def _save(report: RunReport, options: RunOptions, ids: list[str], started: str) 
     if (
         report.stored or usages
     ):  # 사례가 없어도 지출이 있으면 manifest·usage 를 남겨 누적(opening_spent)에 합친다
-        run_dir = store.write_run(root, manifest, report.stored, usages, _summary_rows(report))
+        extras = {
+            (rec.case_id, rec.repeat): {
+                "write_gate": rec.write_gate,
+                "skipped_checks": list(rec.skipped_checks),
+            }
+            for rec in report.records
+            if rec.status == "judged" and rec.write_gate is not None
+        }
+        run_dir = store.write_run(
+            root, manifest, report.stored, usages, _summary_rows(report), extras
+        )
     else:  # 지출도 저장할 사례도 없으면(전부 지원 안 함) 사유만 남긴다
         run_dir = root / options.run_id
         run_dir.mkdir(parents=True, exist_ok=False)
