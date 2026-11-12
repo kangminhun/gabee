@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from evals.agent_eval import exposure, runner, runs_guard, scenarios
+from evals.agent_eval import exposure, runner, runs_guard
 from evals.agent_eval.fake_model import call, say
 from tests.agent_eval.runner_support import new_case, run
 
@@ -122,11 +122,6 @@ def test_the_runner_entry_already_refuses_val_without_a_purpose_and_test_without
     test = [canary_case("t-1", "test")]
     with pytest.raises(runner.RunnerRefused):
         run(test, scripts={"t-1": SCRIPT}, purpose="final")
-
-
-def test_the_scenario_loader_module_is_not_changed_by_the_guard():
-    """`scenarios.load_raw` 는 세 분할을 모두 읽는다(해시 검증용). 개발 루프는 `exposure.load_rows` 만 쓴다."""
-    assert set(scenarios.LISTED_SPLITS) == {"dev", "val", "test"}
 
 
 # ---- 카나리: 결과 폴더·표준출력·로그에 val·test 사례 본문이 없다 ----

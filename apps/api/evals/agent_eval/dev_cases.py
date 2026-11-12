@@ -16,7 +16,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .scenarios import DATA_DIR, ScenarioItem, load_scenarios
+from . import exposure
+from .scenarios import DATA_DIR, META_FILE, ScenarioItem, ScenarioList, parse_list
 from .schema import Case
 from .seeds import data as seed_data
 from .write_tools import WRITE_TOOLS
@@ -336,9 +337,19 @@ def expects(item: ScenarioItem) -> dict:
     return exp
 
 
+def load_dev_list(directory: Path | None = None) -> ScenarioList:
+    """개발 시나리오 목록: 개발 분할 파일 하나(`exposure.load_rows("dev")`)와 공통 메타(월드·unsupported)만 읽는다.
+
+    검증·테스트 분할 파일은 열지 않는다(개발 루프가 보면 안 되는 사례 본문이다). 메타는 val·test 항목을 담지 않는다.
+    목록 전체 검증(분할 사이 중복·분포)은 `scenarios.load_scenarios` 를 쓰는 시험이 맡는다.
+    """
+    meta = json.loads(((directory or DATA_DIR) / META_FILE).read_text("utf-8"))
+    return parse_list({**meta, "scenarios": exposure.load_rows("dev", directory=directory)})
+
+
 def build(directory: Path | None = None) -> list[dict]:
     """확정 목록의 개발 36건으로 사례 36건을 만든다(JSON 으로 쓸 수 있는 dict, `Case` 로 검증한 뒤 다시 덤프)."""
-    lst = load_scenarios(directory)
+    lst = load_dev_list(directory)
     rows = []
     for item in (s for s in lst.scenarios if s.split == "dev"):
         hint = item.setup_hint

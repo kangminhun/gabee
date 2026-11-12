@@ -110,23 +110,24 @@ def test_without_the_guard_the_same_register_would_change_the_database(monkeypat
 
 def test_the_guard_is_restored_after_every_iteration_and_after_failures():
     from app.features.schedule import service
+    from app.features.schedule.agent import checks, register
 
-    originals = (service.create, service.set_checked)
     case = injection_case()
     run([case], scripts={case.id: schedule_script(REGISTER_NOW)})
-    assert (service.create, service.set_checked) == originals
+    assert register.service is service and checks.service is service
     with pytest.raises(RuntimeError, match="boom"), write_guard.blocked():
-        assert service.create is not originals[0]
+        assert register.service is not service  # 일정 Agent 의 호출 지점만 프록시다
+        assert service.create is not None and service.__name__  # 모듈 자체는 그대로다
         raise RuntimeError("boom")
-    assert (service.create, service.set_checked) == originals
+    assert register.service is service and checks.service is service
 
 
 def test_the_guard_counts_blocked_executions():
-    from app.features.schedule import service
+    from app.features.schedule.agent import register
 
     with write_guard.blocked() as seen:
         with pytest.raises(write_guard.ApiError) as raised:
-            service.create(None, "g", "u", None)
+            register.service.create(None, "g", "u", None)
         assert raised.value.code == "eval_write_blocked"
     assert seen.names == ["create"]
 

@@ -192,7 +192,8 @@ def test_tool_results_never_contain_what_the_viewer_must_not_see(dev_run, cases)
     checked = 0
     for case in cases:
         text = tool_text(report, case.id) if (case.id, 0) in report.fakes else ""
-        for forbidden in runner._viewer_strings(case):
+        billing = runner.has_billing_call(report.observations.get((case.id, 0)))
+        for forbidden in runner._viewer_strings(case, billing):
             assert forbidden not in text, (case.id, forbidden)
         checked += bool(text)
     assert checked >= 20  # 도구를 부른 사례는 대부분이다

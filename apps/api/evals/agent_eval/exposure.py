@@ -12,8 +12,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import scenarios
-
+# `scenarios` 는 `seeds`(앱을 불러온다)를 쓰므로 CLI 가 환경을 정하기 전에 불러오지 않게 `load_rows` 안에서 늦게 불러온다.
+LISTED_SPLITS = ("dev", "val", "test")
 STAGE_OF_SPLIT = {"val": "validation", "test": "final"}  # 분할 -> 읽어도 되는 단계 이름
 OPEN_SPLITS = ("legacy", "dev")  # 개발 루프가 자유롭게 읽는 분할
 _TOKEN = re.compile(r"(?:^|[^a-z0-9])(val|test)(?:$|[^a-z0-9])")
@@ -76,7 +76,9 @@ def load_rows(
     split: str, *, stage: str | None = None, directory: Path | None = None
 ) -> list[dict[str, Any]]:
     """시나리오 목록(`scenarios.DATA_DIR`)에서 요청한 분할의 파일 하나만 읽는다(다른 분할 파일은 열지 않는다)."""
-    if split not in scenarios.LISTED_SPLITS:
+    from . import scenarios
+
+    if split not in LISTED_SPLITS:
         raise ExposureError(f"목록에 없는 분할: {split!r}")
     require_stage(split, stage)
     return read_split_file(
