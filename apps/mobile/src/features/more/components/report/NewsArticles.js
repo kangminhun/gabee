@@ -5,14 +5,23 @@ import { colors, font, radius, spacing } from "@/theme";
 
 import { itemRoute, sentenceSources } from "../../news/newsView";
 
-/** 기사의 근거 이름들("학교 공연 · 분리수거"). 없으면 빈 문자열. */
+/**
+ * 기사의 근거 이름들("학교 공연 · 분리수거"). 없으면 빈 문자열.
+ * @param {{ item: { source_ids?: string[] } }} article
+ * @param {{ id: string, label: string }[]} sources
+ * @returns {string}
+ */
 function evidenceOf(article, sources) {
   return sentenceSources(article.item, sources)
     .map((s) => s.label)
     .join(" · ");
 }
 
-/** 기사 한 편을 눌러서 갈 곳이 있으면 Pressable 로, 없으면 그대로 감싼다. */
+/**
+ * 기사 한 편을 눌러서 갈 곳이 있으면 Pressable 로, 없으면 View 로 감싼다. children 은 눌러서 갈 수 있는지(boolean)를 받아 그린다.
+ * @param {{ article: object, sources: object[], onOpenItem: (route: string) => void, children: (tappable: boolean) => import("react").ReactNode }} props
+ * @returns {import("react").ReactElement}
+ */
 function Tappable({ article, sources, onOpenItem, children }) {
   const route = itemRoute(article.item, sources);
   if (!route) return <View>{children(false)}</View>;

@@ -1,4 +1,4 @@
-// 마이 > AI 리포트 > 가족 뉴스 카드: 서버 응답을 화면 상태로 바꾸는 순수 함수(화면·네트워크 없음).
+// 마이 > 우리 가족 뉴스: 서버 응답을 화면 상태로 바꾸는 순수 함수(화면·네트워크 없음).
 
 /** 새로 만들 수 있는 가장 오래된 주(offset). 서버가 이번 주·지난 주만 만든다. */
 const OLDEST_CREATABLE_OFFSET = -1;
@@ -129,15 +129,41 @@ export function issueLabel(news) {
 }
 
 /**
- * "한 주의 기록" 접힌 영역의 요약 한 줄.
+ * 지금 보는 주(weekStart)의 응답일 때만 호수를 보인다. 주를 바꾸는 동안(이전 주 응답이 남아 있다)이나 조회가 실패했을 때
+ * 이전 주의 호수가 새 날짜 옆에 남지 않게 한다.
+ * @param {{ week_start?: string, issue_no?: number, issue_year?: number } | null | undefined} news
+ * @param {string} weekStart 지금 보는 주의 월요일(YYYY-MM-DD)
+ * @returns {string | null}
+ */
+export function issueForWeek(news, weekStart) {
+  return news?.week_start === weekStart ? issueLabel(news) : null;
+}
+
+/**
+ * "한 주의 기록" 접힌 영역의 요약 한 줄. 문서를 불러오지 못했으면 조용히 빼지 않고 그렇다고 알린다.
  * @param {{ sharedCount: number, todoDone: number, docCount: number | null } | null | undefined} report
+ * @param {"ok" | "loading" | "failed"} [docsStatus]
  * @returns {string}
  */
-export function recordSummary(report) {
+export function recordSummary(report, docsStatus) {
   if (!report) return "";
   const parts = [`공유 일정 ${report.sharedCount}건`, `완료한 할 일 ${report.todoDone}건`];
   if (report.docCount !== null && report.docCount !== undefined) parts.push(`공유 문서 ${report.docCount}건`);
+  else if (docsStatus === "failed") parts.push("문서를 불러오지 못했어요");
   return parts.join(" · ");
+}
+
+/**
+ * "한 주의 기록"을 처음에 펼칠지. 뉴스가 읽힌 주는 접고, 뉴스가 없거나 불러오지 못한 주는 펼친다. 문서를 불러오지 못했으면
+ * 알림이 보이도록 펼친다. 뉴스를 받는 중이거나 아직 다른 주의 응답이면 정하지 않고 접어 둔다(펼쳤다 접히며 화면이 튀지 않게).
+ * @param {{ phase: "loading" | "loaded" | "error", news: { status?: string, week_start?: string } | null | undefined, weekStart: string, docsStatus?: "ok" | "loading" | "failed" }} input
+ * @returns {boolean}
+ */
+export function recordDefaultOpen({ phase, news, weekStart, docsStatus }) {
+  if (docsStatus === "failed") return true;
+  if (phase === "error") return true;
+  if (phase !== "loaded" || news?.week_start !== weekStart) return false;
+  return news.status !== "ready";
 }
 
 /**
@@ -189,7 +215,7 @@ export function newsCardView({ phase, offset, news, creating = false, createErro
     case "failed":
       return {
         kind: "failed",
-        message: "뉴스를 만들지 못했어요. 아래 리포트는 그대로 볼 수 있어요.",
+        message: "뉴스를 만들지 못했어요. 아래 한 주의 기록은 그대로 볼 수 있어요.",
         notice,
         ...(create ? { action: "create", actionLabel: "다시 시도", busy: creating || stuck } : {}),
       };

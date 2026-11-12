@@ -15,7 +15,7 @@ import NoticeBox from "../components/report/NoticeBox";
 import RecordFold from "../components/report/RecordFold";
 import ReportSkeleton from "../components/report/ReportSkeleton";
 import StatBand from "../components/report/StatBand";
-import { issueLabel, recordSummary } from "../news/newsView";
+import { issueForWeek, recordDefaultOpen, recordSummary } from "../news/newsView";
 import { useWeeklyNews } from "../news/useWeeklyNews";
 import { useWeeklyReport } from "../report/useWeeklyReport";
 
@@ -30,7 +30,6 @@ export default function ReportScreen() {
   const { status, report, range } = r;
   const news = useWeeklyNews({ weekStart: range.start, enabled: status === "ready" });
   const openSchedule = () => router.push("/schedule");
-  const newsReady = news.phase === "loaded" && news.news?.status === "ready";
 
   let body = null;
   if (status === "loading") {
@@ -42,10 +41,12 @@ export default function ReportScreen() {
   } else if (report) {
     const noun = report.isCurrent ? "이번 주" : "그 주";
     const docsReloading = r.docsRetrying;
+    // 문서를 못 불러왔거나 다시 불러오는 중이면 알림이 보이도록 기록 영역을 펼친다(뉴스가 있는 주에도)
+    const docsProblem = r.docsStatus === "failed" || docsReloading ? "failed" : r.docsStatus;
     body = (
       <>
         <NewspaperHeader
-          issue={issueLabel(news.news)}
+          issue={issueForWeek(news.news, range.start)}
           range={range}
           canPrev={r.canPrev}
           canNext={r.canNext}
@@ -64,7 +65,11 @@ export default function ReportScreen() {
           onReload={news.reload}
           onOpenItem={(route) => router.push(route)}
         />
-        <RecordFold key={range.start} summary={recordSummary(report)} defaultOpen={!newsReady}>
+        <RecordFold
+          key={range.start}
+          summary={recordSummary(report, docsProblem)}
+          defaultOpen={recordDefaultOpen({ phase: news.phase, news: news.news, weekStart: range.start, docsStatus: docsProblem })}
+        >
           <StatBand
             sharedCount={report.sharedCount}
             todoDone={report.todoDone}

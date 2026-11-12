@@ -5,11 +5,20 @@ import { test } from "node:test";
 import {
   REPORTER_GREETING,
   categoryOf,
+  issueForWeek,
   issueLabel,
   newsCardView,
   recordSummary,
   splitArticles,
 } from "../src/features/more/news/newsView.js";
+
+test("호수는 지금 보는 주의 응답일 때만 보인다(주를 바꾸는 동안 이전 주 호수가 남지 않는다)", () => {
+  const prev = { week_start: "2026-11-02", issue_no: 45, issue_year: 2026 };
+  assert.equal(issueForWeek(prev, "2026-11-02"), "2026년 제 45호");
+  assert.equal(issueForWeek(prev, "2026-11-09"), null); // 새 주를 조회하는 중·실패: 이전 주 응답
+  assert.equal(issueForWeek(null, "2026-11-02"), null);
+  assert.equal(issueForWeek({ issue_no: 45, issue_year: 2026 }, "2026-11-02"), null); // 주 정보가 없으면 믿지 않는다
+});
 
 const sources = [
   { id: "e1", kind: "event", ref: "ev-1", label: "학교 공연", date: "2026-11-03" },
