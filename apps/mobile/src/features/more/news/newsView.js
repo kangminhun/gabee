@@ -73,6 +73,73 @@ export function itemRoute(item, sources) {
   return sentenceSources(item, sources).some((s) => s.kind === "event" || s.kind === "todo") ? "/schedule" : null;
 }
 
+/** 가비 기자 인사(고정 문구, AI 호출 없음). */
+export const REPORTER_GREETING = "가비 기자가 전하는 우리 가족 한 주 이야기";
+
+const KIND_CATEGORY = { event: "일정", todo: "할 일", document: "문서" };
+const MIXED_CATEGORY = "가족 소식";
+
+/**
+ * 기사 분류 이름. 서버가 준 category 를 쓰고, 옛 뉴스(v1)처럼 없으면 근거 종류로 정한다(하나면 그 종류, 섞이면 "가족 소식", 근거가 없으면 null).
+ * @param {{ category?: string | null, source_ids?: string[] }} item
+ * @param {{ id: string, kind: string }[] | undefined} sources
+ * @returns {string | null}
+ */
+export function categoryOf(item, sources) {
+  if (item?.category) return item.category;
+  const kinds = new Set(sentenceSources(item, sources).map((s) => s.kind));
+  if (kinds.size === 0) return null;
+  if (kinds.size > 1) return MIXED_CATEGORY;
+  return KIND_CATEGORY[[...kinds][0]] ?? null;
+}
+
+/**
+ * 뉴스 항목을 메인 기사 하나와 단신으로 나눈다. role 이 lead 인 첫 항목이 메인이고(옛 뉴스처럼 role 이 없으면 첫 항목),
+ * 나머지는 받은 순서(서버가 이른 날짜 순으로 준다) 그대로 단신이다. 헤드라인이 없으면 본문을 제목처럼 보이고 본문은 비운다.
+ * @param {{ text: string, headline?: string | null, role?: string | null, category?: string | null, source_ids?: string[] }[] | undefined} items
+ * @param {{ id: string, kind: string }[] | undefined} sources
+ * @returns {{ lead: object | null, briefs: object[] }} 기사: { headline, body, category, item }
+ */
+export function splitArticles(items, sources) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return { lead: null, briefs: [] };
+  const article = (item) => ({
+    headline: item.headline || item.text,
+    body: item.headline ? item.text : "",
+    category: categoryOf(item, sources),
+    item,
+  });
+  const leadIndex = Math.max(0, list.findIndex((i) => i.role === "lead"));
+  return {
+    lead: article(list[leadIndex]),
+    briefs: list.filter((_, i) => i !== leadIndex).map(article),
+  };
+}
+
+/**
+ * 신문 호수 표시. 서버가 준 issue_year·issue_no(서버 주 계산의 ISO 주차)를 그대로 쓰고, 없거나 올바르지 않으면 null.
+ * @param {{ issue_no?: number, issue_year?: number } | null | undefined} news
+ * @returns {string | null}
+ */
+export function issueLabel(news) {
+  const no = news?.issue_no;
+  const year = news?.issue_year;
+  if (!Number.isInteger(no) || no < 1 || !Number.isInteger(year)) return null;
+  return `${year}년 제 ${no}호`;
+}
+
+/**
+ * "한 주의 기록" 접힌 영역의 요약 한 줄.
+ * @param {{ sharedCount: number, todoDone: number, docCount: number | null } | null | undefined} report
+ * @returns {string}
+ */
+export function recordSummary(report) {
+  if (!report) return "";
+  const parts = [`공유 일정 ${report.sharedCount}건`, `완료한 할 일 ${report.todoDone}건`];
+  if (report.docCount !== null && report.docCount !== undefined) parts.push(`공유 문서 ${report.docCount}건`);
+  return parts.join(" · ");
+}
+
 /**
  * 가족 뉴스 카드가 그릴 내용.
  * kind: loading | error | ready | offer | pending | too_early | empty | failed | missing
@@ -99,7 +166,15 @@ export function newsCardView({ phase, offset, news, creating = false, createErro
   const create = canCreateNews(offset);
   switch (news.status) {
     case "ready":
-      return { kind: "ready", title: news.title || "가족 뉴스", items: news.items ?? [], sources: news.sources ?? [], note: SAVED_NOTE };
+      return {
+        kind: "ready",
+        title: news.title || "가족 뉴스",
+        items: news.items ?? [],
+        sources: news.sources ?? [],
+        note: SAVED_NOTE,
+        ...splitArticles(news.items, news.sources),
+        issue: issueLabel(news),
+      };
     case "pending":
       return { kind: "pending", message: "뉴스를 만들고 있어요. 다 되면 이 자리에 보여 드릴게요." };
     case "too_early":
