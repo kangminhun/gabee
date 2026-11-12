@@ -9,7 +9,7 @@ from decimal import Decimal as D
 import pytest
 
 from app.shared.llm import transport
-from evals.agent_eval import cli, estimate, fake_model, runs_guard, store
+from evals.agent_eval import cli, estimate, fake_model, runs_guard, store, switches
 from evals.agent_eval.cost import Ledger
 from tests.agent_eval.runner_support import ask_billing_script, legacy, new_case
 
@@ -24,8 +24,8 @@ def main(argv, tmp_path):
 
 @pytest.fixture(autouse=True)
 def real_enabled(monkeypatch):
-    """`--real` 은 기본으로 꺼져 있다(`cli.REAL_ENABLED`). 승인·예산 조건 시험은 전송 함수를 가짜로 바꾼 상태에서만 켠다."""
-    monkeypatch.setattr(cli, "REAL_ENABLED", True)
+    """`--real` 은 기본으로 꺼져 있다(`switches.REAL_ENABLED`). 승인·예산 조건 시험은 전송 함수를 가짜로 바꾼 상태에서만 켠다."""
+    monkeypatch.setattr(switches, "REAL_ENABLED", True)
 
 
 @pytest.fixture
@@ -189,8 +189,8 @@ def test_an_approved_real_run_stops_before_the_call_that_could_exceed_the_approv
 
 
 def test_real_is_off_by_default_and_every_real_request_is_refused(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "REAL_ENABLED", False)  # 기본값 그대로
-    assert cli.REAL_ENABLED is False
+    monkeypatch.setattr(switches, "REAL_ENABLED", False)  # 기본값 그대로
+    assert switches.REAL_ENABLED is False
     code, text = main(["--real", "--approve-usd", "1", "--case", "b-total"], tmp_path)
     assert code == cli.REFUSED and "꺼져 있다" in text and not (tmp_path / "results").exists()
     # make_plan 을 거치지 않고 실행기를 직접 불러도 막힌다
@@ -204,7 +204,7 @@ def test_the_module_default_really_is_off():
     """소스에 적힌 기본값이 꺼짐이다(시험의 autouse 픽스처가 켜 둔 값이 아니라 코드 자체를 본다)."""
     import inspect
 
-    assert "\nREAL_ENABLED = False\n" in inspect.getsource(cli)
+    assert "\nREAL_ENABLED = False\n" in inspect.getsource(switches)
 
 
 @pytest.mark.parametrize(

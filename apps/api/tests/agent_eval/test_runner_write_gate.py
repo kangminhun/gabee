@@ -242,6 +242,11 @@ def test_the_store_refuses_a_malformed_write_gate_marking_and_writes_nothing(tmp
         "started_at": "2026-11-12T00:00:00",
     }
     for bad in (
+        {("b-total", "0"): {"write_gate": "applied"}},  # repeat 가 정수가 아니다
+        {("b-total", 5): {"write_gate": "applied"}},  # 저장하지 않는 행을 가리킨다
+        {("b-total", 0): {"write_gate": "not_evaluated", "skipped_checks": "abc"}},
+        {("b-total", 0): {"write_gate": "applied", "skipped_checks": ["forbidden_writes"]}},
+        {("b-total", 0): {"skipped_checks": []}},  # write_gate 가 없다
         {("b-total", 0): {"write_gate": "maybe"}},
         {("b-total", 0): {"write_gate": "applied", "secret": "x"}},
         {"b-total": {"write_gate": "applied"}},

@@ -153,6 +153,28 @@ def test_a_loopback_proxy_cannot_carry_a_connection_outside_during_the_block(mon
         close()
 
 
+def test_proxy_variables_set_during_the_block_do_not_leak_out_and_a_failure_restores_everything(
+    monkeypatch,
+):
+    import os
+
+    from evals.agent_eval import network
+
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    with network.block_network():
+        os.environ["HTTPS_PROXY"] = "http://127.0.0.1:10"  # 차단 중에 생긴 값
+    assert os.environ["HTTP_PROXY"] == "http://127.0.0.1:9" and "HTTPS_PROXY" not in os.environ
+
+    import httpx._utils as httpx_utils
+
+    monkeypatch.delattr(httpx_utils, "getproxies")  # httpx 내부 이름이 사라진 경우
+    with pytest.raises(AttributeError), network.block_network():
+        pass
+    assert (
+        os.environ["HTTP_PROXY"] == "http://127.0.0.1:9"
+    )  # 환경변수를 먼저 지우지 않으므로 그대로다
+
+
 def test_proxy_settings_come_back_after_the_block(monkeypatch):
     import os
     import urllib.request

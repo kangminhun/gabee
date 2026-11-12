@@ -34,7 +34,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from . import adapter, estimate, runs_guard, store
+from . import adapter, estimate, runs_guard, store, switches
 from .cost import BASELINE_RUN_SCOPES, OTHER_RUN_SCOPES, BudgetExceeded, Ledger, Scope
 from .schema import Case
 
@@ -57,9 +57,7 @@ class Refusal(Exception):  # noqa: N818  종료 코드가 붙은 거부
         self.code, self.message = code, message
 
 
-# 실제 모델 호출은 E7(첫 실제 호출)에서 비용 추정·승인·안전장치를 다시 점검한 뒤에만 켠다.
-# 지금은 켜지 않는다: 추정 가정만으로는 승인 금액을 넘는 지출을 막았다고 말할 수 없다(런타임 상한이 마지막 방어선일 뿐).
-REAL_ENABLED = False
+# 실제 모델 호출 스위치는 `switches.REAL_ENABLED`(기본 꺼짐)다. 추정 가정만으로는 승인 금액을 넘는 지출을 막았다고 말할 수 없다(런타임 상한이 마지막 방어선일 뿐).
 # 추정 가정의 하한(기본값). 사용자가 낮춰 추정을 줄이지 못하게 올리기만 허용한다.
 DEFAULT_CALLS_PER_CASE, DEFAULT_TOKENS_IN, DEFAULT_TOKENS_OUT = 4, 8000, 500
 
@@ -137,7 +135,7 @@ def make_plan(args: argparse.Namespace, now: datetime | None = None) -> Plan:
     mode = flags[0].replace("_", "-") if flags else "dry-run"
     approve: Decimal | None = None
     if mode == "real":
-        if not REAL_ENABLED:
+        if not switches.REAL_ENABLED:
             raise Refusal(
                 REFUSED,
                 "--real 은 아직 꺼져 있다(E7 에서 비용 추정·승인·안전장치를 다시 점검한 뒤 켠다). --fake 나 --dry-run 만 쓴다",
@@ -333,7 +331,7 @@ def _execute(args: argparse.Namespace, plan: Plan, out: Callable[[str], None]) -
     from .env import UnsafeEnvironment
 
     mode = "real" if plan.mode == "real" else "fake"
-    if mode == "real" and not REAL_ENABLED:  # make_plan 을 거치지 않은 호출도 막는다
+    if mode == "real" and not switches.REAL_ENABLED:  # make_plan 을 거치지 않은 호출도 막는다
         out("거부: --real 은 아직 꺼져 있다")
         return REFUSED
     results = args.results_dir or (DEFAULT_RESULTS if mode == "real" else DEFAULT_FAKE_RESULTS)

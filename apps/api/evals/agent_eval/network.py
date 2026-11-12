@@ -53,21 +53,24 @@ def _loops() -> list[type]:
 
 @contextmanager
 def _no_proxies() -> Iterator[None]:
-    """프록시 설정이 이 프로세스의 바깥 연결을 우회하지 못하게 한다(환경변수·레지스트리 모두 비운 것처럼)."""
+    """프록시 설정이 이 프로세스의 바깥 연결을 우회하지 못하게 한다(환경변수와, `urllib.request`·`httpx._utils` 가 읽는 시스템 설정[Windows 레지스트리 포함]을 비운 것처럼)."""
     import urllib.request
 
     import httpx._utils as httpx_utils
 
-    saved_env = {n: os.environ.pop(n) for n in PROXY_ENV if n in os.environ}
-    saved_urllib = urllib.request.getproxies
+    saved_urllib = urllib.request.getproxies  # 먼저 읽는다: 없으면 아무것도 바꾸기 전에 멈춘다
     saved_httpx = httpx_utils.getproxies
-    urllib.request.getproxies = lambda: {}
-    httpx_utils.getproxies = lambda: {}
+    saved_env: dict[str, str] = {}
     try:
+        saved_env.update({n: os.environ.pop(n) for n in PROXY_ENV if n in os.environ})
+        urllib.request.getproxies = lambda: {}
+        httpx_utils.getproxies = lambda: {}
         yield
     finally:
         urllib.request.getproxies = saved_urllib
         httpx_utils.getproxies = saved_httpx
+        for n in PROXY_ENV:  # 차단 중에 새로 생긴 값도 지우고, 원래 값만 되돌린다
+            os.environ.pop(n, None)
         os.environ.update(saved_env)
 
 
