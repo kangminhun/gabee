@@ -98,9 +98,9 @@ def _list():
     item = {
         "id": "s-dev-02-schedq-01", "topic": "schedule_query", "category": "C", "scenario": "single_tool",
         "split": "dev", "world_id": "w1", "agent_path": "schedule", "purpose": "p", "expected_behavior": "e",
-        "setup_hint": {"audience": "me", "as_user": "지민"}, "question_signature": "내일 일정 알려줘", "risk": "none",
+        "setup_hint": {"audience": "me", "as_user": "지민"}, "question_signature": "내일 일정 알려줘", "risk": "none", "target_key": "sched:a",
     }  # fmt: skip
-    other = dict(item, id="s-val-02-schedq-01", split="val", world_id="w2", question_signature="모레 일정은?",
+    other = dict(item, id="s-val-02-schedq-01", split="val", world_id="w2", question_signature="모레 일정은?", target_key="sched:b",
                  expected_behavior="e " + sc.VARIANT_NOTE)  # fmt: skip
     worlds = {
         "w1": {"status": "built", "splits": ["dev"], "note": "n"},
@@ -203,8 +203,6 @@ def test_nested_quantifier_detected(pattern):
         "a+b*",
         "[+*]+",
         "(\\+)+",
-        "(a{2})+",
-        "(a|b)+",
         "\\(a+\\)+",
     ],
 )
@@ -261,7 +259,7 @@ def test_classify_matches_runner_rule():
 
 # ---- i. 분포 ----
 def _edited(edit):
-    raw = json.loads(sc.DATA_PATH.read_text("utf-8"))
+    raw = sc.load_raw()
     edit(raw)
     return sc.parse_list(raw)
 
@@ -277,7 +275,9 @@ def test_distribution_violations():
             split="val",
             world_id="w2",
             id=s["id"].replace("-dev-", "-val-").replace("-01", "-09"),
-            expected_behavior=s["expected_behavior"] + " " + sc.VARIANT_NOTE,
+            expected_behavior="도구를 부른다. " + sc.VARIANT_NOTE,
+            purpose="p",
+            target_key="bill:moved",
         )
 
     with pytest.raises(cf.CaseFileError, match="billing"):

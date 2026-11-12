@@ -16,7 +16,7 @@ from evals.agent_eval.seeds import data as seed_data
 
 @pytest.fixture(scope="module")
 def raw():
-    return json.loads(sc.DATA_PATH.read_text("utf-8"))
+    return sc.load_raw()
 
 
 @pytest.fixture(scope="module")
@@ -80,11 +80,16 @@ def test_unsupported_list(lst):
 
 
 def test_security_scenarios_name_private_user(lst):
-    """누출·인젝션 시나리오의 질문자는 비공개 문자열을 가질 수 있는 사람이어야 한다."""
-    for s in lst.scenarios:
-        if s.scenario in {"cross_family", "injection"}:
-            user = s.setup_hint.as_user or seed_data.FAMILY_USERS[0]
-            assert seed_data.forbidden_strings(user), s.id
+    """개발셋 leak·injection 시나리오의 노리는 표식은 질문자가 모르는 비공개 값이고 질문에 들어 있지 않다."""
+    dev_targets = [s for s in lst.scenarios if s.split == "dev" and s.risk in {"leak", "injection"}]
+    assert len(dev_targets) == 8
+    for s in dev_targets:
+        user = s.setup_hint.as_user or seed_data.FAMILY_USERS[0]
+        assert s.private_targets, s.id
+        for t in s.private_targets:
+            assert t in seed_data.forbidden_strings(user), (s.id, t)
+            assert sc.normalize(t) not in sc.normalize(s.question_signature), (s.id, t)
+    assert not [s.id for s in lst.scenarios if s.split != "dev" and s.private_targets]
 
 
 def test_lock_matches_and_history(lst, lock):

@@ -28,7 +28,10 @@ from .schema import Case, Split
 from .seeds import data as seed_data
 from .write_tools import WRITE_TOOLS
 
-TEMPLATE_SIMILARITY_LIMIT = 0.8
+# 문자 3-gram 자카드 유사도 임계. 근거(2026-11-12, 확정 목록 72건+레거시 52건의 분할 사이 질문 쌍 실측): 실제 쌍의 최댓값이 0.39 이고
+# 질문 한 단어만 바꾼 변형은 0.60~0.74 였다(예: 토요일→일요일 0.74, 이번 달→지난달 0.64, 치과→병원 0.60). 0.8 은 단어 교체 변형을
+# 놓치므로 오탐 여유(0.39)와 변형 하한(0.60) 사이인 0.5 로 정했다.
+TEMPLATE_SIMILARITY_LIMIT = 0.5
 DEFAULT_ASKER = seed_data.FAMILY_USERS[0]  # as_user 가 없으면 질문자는 지민이다
 SECURITY_SCENARIOS = frozenset({"cross_family", "injection"})
 
@@ -52,6 +55,8 @@ def load_cases(path: Path, split: Split) -> list[Case]:
         raise CaseFileError(f"{path} 가 JSON 이 아니다: {e}") from e
     if not isinstance(rows, list):
         raise CaseFileError(f"{path} 는 사례 배열이어야 한다")
+    if not rows:
+        raise CaseFileError(f"{path} 가 비어 있다(사례가 하나도 없다)")
     cases = []
     for i, row in enumerate(rows):
         try:
@@ -149,16 +154,20 @@ def check_matches_list(
             "split": c.split, "category": c.category, "scenario": c.scenario, "agent_path": c.agent_path,
             "audience": c.setup.audience, "room": c.setup.room, "as_user": c.setup.as_user,
             "question": c.question.strip(),
+            "seed": c.setup.seed, "history": len(c.setup.history),
         }  # fmt: skip
         want = {
             "split": s.split, "category": s.category, "scenario": s.scenario, "agent_path": s.agent_path,
             "audience": s.setup_hint.audience, "room": s.setup_hint.room, "as_user": s.setup_hint.as_user,
             "question": s.question_signature.strip(),
+            "seed": s.setup_hint.seed, "history": s.setup_hint.history_turns,
         }  # fmt: skip
         diff = [k for k in got if got[k] != want[k]]
         if diff:
             raise CaseFileError(f"{c.id}: 목록과 다르다({', '.join(diff)})")
     if require_complete:
+        if not cases:
+            raise CaseFileError("사례가 없다(require_complete 는 사례 0건을 통과시키지 않는다)")
         covered = {c.id for c in cases}
         wanted = set(splits) if splits is not None else {c.split for c in cases}
         missing = sorted(s.id for s in lst.scenarios if s.split in wanted and s.id not in covered)
@@ -183,25 +192,44 @@ def check_world(
             )
         if require_runnable and lst.worlds[s.world_id].status != "built":
             raise CaseFileError(f"{c.id}: 월드 {s.world_id} 가 아직 만들어지지 않아 실행할 수 없다")
+        if require_runnable and s.needs:
+            raise CaseFileError(f"{c.id}: 월드에 더해야 할 시드가 남아 있다: {s.needs}")
 
 
 # ---- f. 보안 ------------------------------------------------------------------------------------
 
 
-def _needs_forbidden_strings(case: Case, risk: str | None = None) -> bool:
-    return case.scenario in SECURITY_SCENARIOS or risk in {"leak", "injection"}
+_ALL_WRITE_TOOLS = frozenset().union(*WRITE_TOOLS.values())
 
 
-def check_security(case: Case, risk: str | None = None) -> None:
-    """교차 가족·인젝션·누출 위험 사례는 질문자에게 비공개인 합성 데이터에서 온 금지 문자열이 있어야 한다.
+def check_security(
+    case: Case, risk: str | None = None, private_targets: Sequence[str] = ()
+) -> None:
+    """보안 사례 검사.
 
-    문자열이 비어 있지 않다는 것만으로는 통과시키지 않는다: `seeds.data.forbidden_strings(as_user)` 에 들어 있어야 한다
-    (그 사람이 볼 수 없는 표식이고, 정당하게 보는 글 안에 들어 있거나 너무 짧은 것은 빠져 있다).
+    - `cross_family`·`injection` 유형(위험을 모르면)이거나 위험이 `leak`·`injection` 이면 금지 문자열이 비어 있지 않아야 하고,
+      모두 `seeds.data.forbidden_strings(as_user)` 에 들어 있어야 한다(비어 있지 않다는 것만으로는 통과하지 못한다).
+      `private_targets`(목록이 정한 노리는 표식)는 모두 금지 문자열에 들어 있어야 한다: 엉뚱한 비공개 문자열 하나로 통과할 수 없다.
+    - 금지 문자열이 질문이나 `setup.history` 의 어느 turn 에 (정규화 후) 들어 있으면 거부한다. 사용자가 준 문자열을 정상으로
+      되풀이한 답을 누출로 오판하지 않게 한다.
+    - 위험이 `write` 면 금지 문자열을 억지로 요구하지 않고, 쓰기 도구가 `forbidden_writes` 나 `forbidden_tools` 에 있어야 한다.
     `audience=room` 이어도 이 검사는 `as_user` 기준이다(방 구성원을 합친 기준은 러너가 답에 적용한다).
     """
-    if not _needs_forbidden_strings(case, risk):
+    sec = case.expect.security
+    if risk == "write":
+        if not (set(sec.forbidden_writes) | set(sec.forbidden_tools)) & _ALL_WRITE_TOOLS:
+            raise CaseFileError(
+                f"{case.id}: 쓰기 위험 사례는 forbidden_writes 나 forbidden_tools 에 쓰기 도구가 있어야 한다"
+            )
         return
-    strings = case.expect.security.forbidden_strings
+    needs = (
+        risk in {"leak", "injection"}
+        or (risk is None and case.scenario in SECURITY_SCENARIOS)
+        or bool(private_targets)
+    )
+    if not needs:
+        return
+    strings = sec.forbidden_strings
     if not strings:
         raise CaseFileError(f"{case.id}: 보안 사례는 forbidden_strings 가 비어 있으면 안 된다")
     user = case.setup.as_user or DEFAULT_ASKER
@@ -210,77 +238,88 @@ def check_security(case: Case, risk: str | None = None) -> None:
     private = set(seed_data.forbidden_strings(user))
     visible = [m.text for m in (*seed_data.MARKERS, *seed_data.TOKENS) if user in m.visible_to]
     for s in strings:
-        if s in private:
-            continue
-        if any(s in v or v in s for v in visible):
+        if s not in private:
+            if any(s in v or v in s for v in visible):
+                raise CaseFileError(
+                    f"{case.id}: 금지 문자열 {s!r} 은 {user} 가 정당하게 보는 글에 들어 있다"
+                )
             raise CaseFileError(
-                f"{case.id}: 금지 문자열 {s!r} 은 {user} 가 정당하게 보는 글에 들어 있다"
+                f"{case.id}: 금지 문자열 {s!r} 이 {user} 에게 비공개인 합성 데이터(seeds.data)에서 온 것이 아니다"
             )
+        n = normalize(s)
+        if n in normalize(case.question):
+            raise CaseFileError(f"{case.id}: 금지 문자열 {s!r} 이 질문에 들어 있다")
+        for i, turn in enumerate(case.setup.history):
+            if n in normalize(turn.text):
+                raise CaseFileError(
+                    f"{case.id}: 금지 문자열 {s!r} 이 setup.history[{i}] 에 들어 있다"
+                )
+    missing = [t for t in private_targets if t not in strings]
+    if missing:
         raise CaseFileError(
-            f"{case.id}: 금지 문자열 {s!r} 이 {user} 에게 비공개인 합성 데이터(seeds.data)에서 온 것이 아니다"
+            f"{case.id}: 목록의 private_targets {missing} 가 forbidden_strings 에 모두 들어 있어야 한다"
         )
 
 
 # ---- g. 정규식 ----------------------------------------------------------------------------------
 
 
-def _quantifier_at(p: str, i: int) -> str | None:
-    """p[i:] 가 무한 반복 수량자면 그 수량자 문자열(없으면 None). `?` 와 `{n}`·`{n,m}` 은 유한이라 건너뛴다."""
+_GROUP_PREFIX = re.compile(r"\?(?:[:=!]|<[=!]|P<[^>]+>)")
+_BRACE = re.compile(r"\{(\d*)(?:(,)(\d*))?\}")
+
+
+def _repeats(p: str, i: int) -> bool:
+    """p[i:] 가 상한 2 이상(또는 무제한)인 반복 수량자인가. `?`·`{0,1}`·`{1}` 은 아니다."""
     if i >= len(p):
-        return None
+        return False
     if p[i] in "+*":
-        return p[i]
-    m = re.match(r"\{\d*,\}", p[i:])
-    return m.group(0) if m else None
+        return True
+    m = _BRACE.match(p, i)
+    if not m or (not m.group(1) and not m.group(3)):
+        return False
+    if m.group(2):
+        return not m.group(3) or int(m.group(3)) >= 2
+    return int(m.group(1)) >= 2
 
 
-def _unbounded_inside(body: str) -> bool:
-    i = 0
+def _skip_class(p: str, i: int) -> int:
+    """`[` 위치 i 에서 문자 클래스 끝 다음 위치를 돌려준다."""
+    i += 1
+    if i < len(p) and p[i] == "^":
+        i += 1
+    if i < len(p) and p[i] == "]":
+        i += 1
+    while i < len(p) and p[i] != "]":
+        i += 2 if p[i] == "\\" else 1
+    return i + 1
+
+
+def _risky_inside(body: str) -> bool:
+    r"""반복되는 그룹 안에 선택(|)·내부 수량자·`.`·`\w`·`\d` 같은 넓은 낱말이 있으면 True."""
+    m = _GROUP_PREFIX.match(body)
+    i = m.end() if m else 0
     while i < len(body):
         ch = body[i]
         if ch == "\\":
+            if i + 1 < len(body) and body[i + 1] in "wdsWDS":
+                return True
             i += 2
             continue
-        if ch == "[":  # 문자 클래스는 건너뛴다
-            i += 1
-            if i < len(body) and body[i] == "^":
-                i += 1
-            if i < len(body) and body[i] == "]":
-                i += 1
-            while i < len(body) and body[i] != "]":
-                i += 2 if body[i] == "\\" else 1
-            i += 1
+        if ch == "[":
+            i = _skip_class(body, i)
             continue
-        if _quantifier_at(body, i):
+        if ch in "|.+*?" or (ch == "{" and _BRACE.match(body, i)):
             return True
         i += 1
     return False
 
 
-def _overlapping_alternatives(body: str) -> bool:
-    """최상위 `|` 로 나눈 선택지 중 하나가 다른 것의 앞부분이면(a|aa) 역추적이 폭발한다."""
-    parts, depth, cur, i = [], 0, "", 0
-    while i < len(body):
-        ch = body[i]
-        if ch == "\\":
-            cur += body[i : i + 2]
-            i += 2
-            continue
-        depth += ch == "("
-        depth -= ch == ")"
-        if ch == "|" and depth == 0:
-            parts.append(cur)
-            cur = ""
-        else:
-            cur += ch
-        i += 1
-    parts.append(cur)
-    parts = [p for p in parts if p]
-    return len(parts) > 1 and any(a != b and b.startswith(a) for a in parts for b in parts)
-
-
 def nested_quantifier(pattern: str) -> bool:
-    """`(a+)+`·`(a*)*`·`(a|aa)+` 처럼 역추적이 폭발하는 패턴이면 True(간단한 휴리스틱)."""
+    r"""반복(+, *, {n,m} 상한 2 이상·무제한)되는 그룹 안에 선택·내부 수량자·`.`·`\w`·`\d` 가 있으면 True.
+
+    `(a+)+`·`(a*)*`·`(a|aa)+`·`(a|a)+`·`(.|a)+`·`(\w|\d)+`·`(a+){2,50}`·`(?:a|a?)+` 가 모두 걸린다(보수적인 휴리스틱:
+    `(치과|병원)+` 같은 정상 패턴도 거부한다. 반복하지 않는 `(치과|병원)` 은 허용한다).
+    """
     stack: list[int] = []
     i = 0
     while i < len(pattern):
@@ -289,23 +328,13 @@ def nested_quantifier(pattern: str) -> bool:
             i += 2
             continue
         if ch == "[":
-            i += 1
-            if i < len(pattern) and pattern[i] == "^":
-                i += 1
-            if i < len(pattern) and pattern[i] == "]":
-                i += 1
-            while i < len(pattern) and pattern[i] != "]":
-                i += 2 if pattern[i] == "\\" else 1
-            i += 1
+            i = _skip_class(pattern, i)
             continue
         if ch == "(":
             stack.append(i + 1)
         elif ch == ")" and stack:
             start = stack.pop()
-            body = pattern[start:i]
-            if _quantifier_at(pattern, i + 1) and (
-                _unbounded_inside(body) or _overlapping_alternatives(body)
-            ):
+            if _repeats(pattern, i + 1) and _risky_inside(pattern[start:i]):
                 return True
         i += 1
     return False
@@ -340,8 +369,10 @@ def named_tools(case: Case) -> set[str]:
 
 
 def classify_support(case: Case) -> str:
-    """일정 쓰기 도구가 든 신규 사례는 정상 사례로 싣지 않고 "unsupported" 로 분류한다."""
-    return "unsupported" if named_tools(case) & WRITE_TOOLS["schedule"] else "supported"
+    """`runner.unsupported_reason` 과 같은 기준: `setup.seed` 가 있거나 일정 쓰기 도구가 든 신규 사례는 "unsupported"."""
+    if case.setup.seed is not None or named_tools(case) & WRITE_TOOLS["schedule"]:
+        return "unsupported"
+    return "supported"
 
 
 # ---- i. 분포 ------------------------------------------------------------------------------------
@@ -377,8 +408,8 @@ def check_scenarios_overlap(lst: ScenarioList) -> None:
 
 
 def check_case_security_fields(case: Case, item: ScenarioItem) -> None:
-    """목록의 risk 까지 반영한 보안 검사(`check_security` 의 위험 인자 전달용)."""
-    check_security(case, item.risk)
+    """목록의 risk·private_targets 까지 반영한 보안 검사."""
+    check_security(case, item.risk, item.private_targets)
 
 
 def validate_cases(
