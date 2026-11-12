@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 from app.shared.llm import transport
 
-from .cost import BudgetExceeded, Ledger
+from .cost import PRICES, BudgetExceeded, Ledger
 
 OVERHEAD_TOKENS = 1500  # 도구가 있을 때 서버가 붙이는 숨은 시스템 프롬프트 등의 여유
 
@@ -49,6 +49,33 @@ class UsageMeter:
     @property
     def tokens_out(self) -> int:
         return sum(c.tokens_out for c in self.calls)
+
+
+def _strict_usage(payload: object, model: str) -> tuple[int, int, str]:
+    """실호출 응답의 (입력 토큰, 출력 토큰, 모델)을 엄격하게 읽는다. 사용량이 없거나(누락·빈 값·객체 아님)·값이 정수가 아니거나 음수이거나·입력 토큰이 0 이거나·
+    응답 모델이 단가표에 없으면 `ValueError`(확정 비용을 알 수 없다). 상태를 바꾸지 않는다."""
+    if not isinstance(payload, dict):
+        raise ValueError("응답이 객체가 아니다")
+    raw = payload.get("usage")
+    if not isinstance(raw, dict):
+        raise ValueError("사용량이 없다")
+    for key in (
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    ):
+        if key in raw or key in ("input_tokens", "output_tokens"):
+            value = raw.get(key)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"사용량 값이 비정상이다: {key}")
+    tokens_in, tokens_out = transport.usage_of(payload)
+    if tokens_in <= 0:
+        raise ValueError("입력 토큰이 0 이다")
+    used = str(payload.get("model") or model)
+    if used not in PRICES:
+        raise ValueError("응답 모델이 단가표에 없다")
+    return tokens_in, tokens_out, used
 
 
 def estimate_input_tokens(body: dict, chars_per_token: int = 1) -> int:
@@ -117,6 +144,8 @@ def meter_llm_calls(
                 except (BudgetExceeded, ValueError, KeyError):
                     pass
             raise
+        if ledger is not None and record_failures:
+            return settle_real(body, model, payload)
         tokens_in, tokens_out = transport.usage_of(payload)
         used = str(payload.get("model") or model)
         meter.calls.append(CallRecord(used, tokens_in, tokens_out, True))
@@ -125,6 +154,42 @@ def meter_llm_calls(
                 ledger.record(case_id, repeat, used, tokens_in, tokens_out)
             except (BudgetExceeded, ValueError) as e:
                 raise RunHalted(f"호출 뒤에 멈춘다: {e}") from e
+        return payload
+
+    def settle_real(body: dict, model: str, payload: object):
+        """실호출: 응답을 받은 뒤의 모든 경로(사용량·모델 추출·검증·기록)를 하나의 구역으로 묶는다. 확정 비용을 기록하지 못했거나 사용량이 없음·비정상·응답 모델이
+        단가표에 없으면 요청 모델과 사전 계산한 최악 비용(입력 추정 + max_tokens)을 `unconfirmed` 로 정확히 한 번 기록한다. 확정 기록에 성공한 뒤의 예외는 다시 기록하지 않는다."""
+        assert ledger is not None
+        before = len(ledger.usages)
+        appended = False
+        try:
+            tokens_in, tokens_out, used = _strict_usage(payload, model)
+            meter.calls.append(CallRecord(used, tokens_in, tokens_out, True))
+            appended = True
+            ledger.record(case_id, repeat, used, tokens_in, tokens_out)
+            return payload
+        except (
+            BudgetExceeded
+        ) as e:  # 기록은 이미 더해졌다(더한 뒤에 상한을 확인한다): 다시 기록하지 않고 멈춘다
+            raise RunHalted(f"호출 뒤에 멈춘다: {e}") from e
+        except Exception:
+            if len(ledger.usages) > before:
+                raise  # 확정 기록 뒤의 예외: 이중 기록하지 않는다
+            if appended:
+                meter.calls.pop()
+        # 확정 비용을 기록하지 못했다: 최악 비용을 한 번 기록한다(응답은 앱에 그대로 돌려준다)
+        meter.calls.append(CallRecord(model, 0, 0, True))
+        try:
+            ledger.record(
+                case_id,
+                repeat,
+                model,
+                estimate_input_tokens(body),
+                int(body["max_tokens"]),
+                unconfirmed=True,
+            )
+        except BudgetExceeded as e:
+            raise RunHalted(f"호출 뒤에 멈춘다: {e}") from e
         return payload
 
     transport.post_messages = counted

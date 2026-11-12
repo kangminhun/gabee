@@ -496,6 +496,10 @@ def _check_cases(inp: PreflightInput) -> Check:
     found = {runner._case_of(i).id for i in inp.items}
     if set(inp.requested_ids) - set(inp.missing_ids) != found:
         problems.append("요청한 id 와 로더가 고른 사례가 다르다")
+    try:  # 사례가 커밋된(HEAD) 개발 사례와 같은지: 위장·수정·미커밋은 실호출 대상이 아니다
+        runner.verify_committed(inp.items, inp.split)
+    except runner.RunnerRefused as e:
+        problems.append(str(e))
     for item in inp.items:
         case = runner._case_of(item)
         why = reject_reason(item, inp.split)

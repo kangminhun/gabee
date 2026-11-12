@@ -50,6 +50,7 @@
 import dataclasses
 import hashlib
 import json
+import subprocess
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
@@ -923,9 +924,68 @@ def case_fingerprint(items: Iterable[Item]) -> str:
     return hashlib.sha256(_canon(rows).encode("utf-8")).hexdigest()
 
 
+def _baseline_paths(split: str) -> list[Path]:
+    """실호출 대조의 기준이 되는 저장소 파일들(사례 파일·시나리오 목록·잠금 파일 / legacy 사례 파일)."""
+    if split == "legacy":
+        return [adapter.LEGACY_CASES_PATH]
+    if split == "dev":
+        from . import dev_cases, scenarios
+
+        return [
+            dev_cases.CASES_DEV_PATH,
+            scenarios.DATA_DIR / "scenarios_dev.json",
+            scenarios.LOCK_PATH,
+        ]
+    raise RunnerRefused(f"실제 호출을 허용하지 않는 분할이다: {split}")
+
+
+def _git(args: list[str], cwd: Path) -> bytes:
+    try:
+        res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        raise RunnerRefused(
+            "git 을 실행할 수 없어 기준 사례를 HEAD 에서 확인할 수 없다(실호출은 거부한다)"
+        ) from None
+    if res.returncode != 0:
+        raise RunnerRefused(
+            "git 저장소가 아니거나 파일이 HEAD 에 없다(커밋하지 않은 파일은 실호출 대상이 아니다: 먼저 커밋한다)"
+        )
+    return res.stdout
+
+
+def _require_head_clean(paths: Iterable[Path]) -> None:
+    """기준 파일이 모두 Git HEAD 커밋 객체와 같아야 한다(작업 트리 수정·미커밋은 거부, git 을 쓸 수 없거나 HEAD 에 없으면 거부=fail closed).
+    줄 끝(CRLF/LF) 차이는 무시한다. 기준은 파일 내용이 아니라 커밋 객체(`git show HEAD:<경로>`)다."""
+    for raw in paths:
+        path = Path(raw).resolve()
+        root = Path(
+            _git(["rev-parse", "--show-toplevel"], path.parent).decode("utf-8").strip()
+        ).resolve()
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            raise RunnerRefused(
+                "기준 파일이 git 저장소 밖에 있다(HEAD 와 대조할 수 없다)"
+            ) from None
+        head = _git(["show", f"HEAD:{rel}"], root)
+        try:
+            work = path.read_bytes()
+        except OSError:
+            raise RunnerRefused(
+                f"기준 파일을 읽을 수 없다(HEAD 와 대조 불가): {path.name}"
+            ) from None
+        if head.replace(b"\r\n", b"\n") != work.replace(b"\r\n", b"\n"):
+            raise RunnerRefused(
+                f"기준 사례 파일이 HEAD 커밋과 다르다(수정·미커밋 변경은 실호출 대상이 아니다: 먼저 커밋한다): {path.name}"
+            )
+
+
 def committed_rows(split: str) -> dict[str, dict[str, Any]]:
     """커밋된 사례 목록의 {id: 정규 값}. legacy 는 `adapter.load_legacy_cases()`, dev 는 커밋된 시나리오 목록(`exposure.load_rows("dev")`)에 있는
     id 의 `data/cases_dev.json` 사례다(시험은 합성 사례를 `monkeypatch` 로 더한다)."""
+    _require_head_clean(
+        _baseline_paths(split)
+    )  # 기준은 HEAD 커밋 객체: 작업 트리가 다르면 선택본과 기준이 같은 수정본이어도 거부한다
     if split == "legacy":
         items: list[Item] = list(adapter.load_legacy_cases())
     elif split == "dev":
