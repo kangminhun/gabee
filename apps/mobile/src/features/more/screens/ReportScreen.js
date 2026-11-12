@@ -117,7 +117,7 @@ export default function ReportScreen() {
 
   return (
     <Screen
-      title="우리 가족 뉴스"
+      title="가족 뉴스"
       left={<IconButton name="chevron-back" label="뒤로" onPress={() => (router.canGoBack() ? router.back() : router.replace("/my"))} />}
     >
       {body}

@@ -1,4 +1,4 @@
-// 우리 가족 뉴스(신문형 화면)의 순수 계산 시험: 메인·단신 나누기, 분류, 호수 표시, 기록 요약. npm test
+// 우리 가족 뉴스(신문형 화면)의 순수 계산 시험: 메인·단신 나누기, 분류, 주차 표시, 기록 요약. npm test
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -14,7 +14,7 @@ import {
 
 test("호수는 지금 보는 주의 응답일 때만 보인다(주를 바꾸는 동안 이전 주 호수가 남지 않는다)", () => {
   const prev = { week_start: "2026-11-02", issue_no: 45, issue_year: 2026 };
-  assert.equal(issueForWeek(prev, "2026-11-02"), "2026년 제 45호");
+  assert.equal(issueForWeek(prev, "2026-11-02"), "2026년 45주차");
   assert.equal(issueForWeek(prev, "2026-11-09"), null); // 새 주를 조회하는 중·실패: 이전 주 응답
   assert.equal(issueForWeek(null, "2026-11-02"), null);
   assert.equal(issueForWeek({ issue_no: 45, issue_year: 2026 }, "2026-11-02"), null); // 주 정보가 없으면 믿지 않는다
@@ -27,7 +27,7 @@ const sources = [
   { id: "d1", kind: "document", ref: "doc-1", label: "가정통신문", date: "2026-11-03" },
 ];
 const v2Items = [
-  { headline: "공연과 저녁 식사", text: "학교 공연과 가족 저녁 식사 일정이 있었어요", source_ids: ["e1", "e2"], role: "lead", category: "일정" },
+  { headline: "공연과 저녁 식사", text: "오후 2시 30분 학교 공연과 가족 저녁 식사 일정이 있었어요", source_ids: ["e1", "e2"], role: "lead", category: "일정" },
   { headline: "분리수거 완료", text: "분리수거를 마쳤어요", source_ids: ["t1"], role: "brief", category: "할 일" },
   { headline: null, text: "가정통신문이 올라왔어요", source_ids: ["d1"], role: "brief", category: "문서" },
 ];
@@ -39,7 +39,7 @@ const v1Items = [
 test("기사형 뉴스: 메인 하나와 단신으로 나눈다(헤드라인·본문·분류)", () => {
   const { lead, briefs } = splitArticles(v2Items, sources);
   assert.equal(lead.headline, "공연과 저녁 식사");
-  assert.equal(lead.body, "학교 공연과 가족 저녁 식사 일정이 있었어요");
+  assert.equal(lead.body, "오후 2시 30분 학교 공연과 가족 저녁 식사 일정이 있었어요");
   assert.equal(lead.category, "일정");
   assert.equal(briefs.length, 2);
   assert.equal(briefs[0].headline, "분리수거 완료");
@@ -86,8 +86,8 @@ test("분류: 서버가 준 것을 쓰고, 없으면 근거 종류(섞이면 가
 });
 
 test("호수: 서버 issue_no 를 그대로 보이고 없으면 보이지 않는다", () => {
-  assert.equal(issueLabel({ issue_no: 46, issue_year: 2026 }), "2026년 제 46호");
-  assert.equal(issueLabel({ issue_no: 1, issue_year: 2026 }), "2026년 제 1호");
+  assert.equal(issueLabel({ issue_no: 46, issue_year: 2026 }), "2026년 46주차");
+  assert.equal(issueLabel({ issue_no: 1, issue_year: 2026 }), "2026년 1주차");
   assert.equal(issueLabel({}), null);
   assert.equal(issueLabel(null), null);
   assert.equal(issueLabel({ issue_no: 0, issue_year: 2026 }), null);
@@ -104,7 +104,7 @@ test("가족 뉴스 카드(ready): 기존 값에 메인·단신·호수가 더�
   assert.equal(v.items.length, 3); // 기존 필드는 그대로
   assert.equal(v.lead.headline, "공연과 저녁 식사");
   assert.equal(v.briefs.length, 2);
-  assert.equal(v.issue, "2026년 제 45호");
+  assert.equal(v.issue, "2026년 45주차");
 });
 
 test("가비 기자 인사는 AI 호출 없는 고정 문구다", () => {

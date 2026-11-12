@@ -105,8 +105,11 @@ export function splitArticles(items, sources) {
   if (list.length === 0) return { lead: null, briefs: [] };
   const article = (item) => ({
     headline: item.headline || item.text,
-    body: item.headline ? item.text : "",
+    text: item.text,
+    // 보일 본문: 헤드라인이 없거나 제목과 같은 말뿐이면 비운다(제목 + 날짜 + 근거만 보인다)
+    body: item.headline && !isRedundantBody(item.headline, item.text) ? item.text : "",
     category: categoryOf(item, sources),
+    date: articleDate(item, sources),
     item,
   });
   const leadIndex = Math.max(0, list.findIndex((i) => i.role === "lead"));
@@ -117,7 +120,8 @@ export function splitArticles(items, sources) {
 }
 
 /**
- * 신문 호수 표시. 서버가 준 issue_year·issue_no(서버 주 계산의 ISO 주차)를 그대로 쓰고, 없거나 올바르지 않으면 null.
+ * 주차 표시. 서버가 준 issue_year·issue_no(서버 주 계산의 ISO 주차)를 그대로 쓴다. 실제 발행 번호가 아니라 연중 주차라서
+ * "제 N호"가 아니라 "N주차"로 보인다. 없거나 올바르지 않으면 null.
  * @param {{ issue_no?: number, issue_year?: number } | null | undefined} news
  * @returns {string | null}
  */
@@ -125,7 +129,74 @@ export function issueLabel(news) {
   const no = news?.issue_no;
   const year = news?.issue_year;
   if (!Number.isInteger(no) || no < 1 || !Number.isInteger(year)) return null;
-  return `${year}년 제 ${no}호`;
+  return `${year}년 ${no}주차`;
+}
+
+/** 선택한 주와 상관없이 쓰는 문구(이번 주·지난 주 표현을 쓰지 않는다). */
+export const LEAD_KICKER = "이 주의 주요 소식";
+export const SECTION_LABEL = "이 주의 소식";
+
+/**
+ * 소식(기사) 수에 따른 화면 구성: 1개는 짧은 기사 카드 하나, 2~3개는 메인 기사 + 단신, 4개 이상은 메인 기사 + 기사 목록, 0개는 없음.
+ * @param {number | undefined} count
+ * @returns {"none" | "single" | "lead_brief" | "lead_list"}
+ */
+export function articleLayout(count) {
+  if (!Number.isInteger(count) || count < 1) return "none";
+  if (count === 1) return "single";
+  return count <= 3 ? "lead_brief" : "lead_list";
+}
+
+const SPLIT = /[\s.,!?·~…"'“”‘’()[\]{}\-–—:;/]+/;
+const tokensOf = (text) => String(text ?? "").split(SPLIT).filter((t) => t.length >= 2);
+const numbersOf = (text) => new Set(String(text ?? "").match(/\d+/g) ?? []);
+
+/**
+ * 본문이 제목과 같은 정보만 되풀이하는지. 본문이 비었거나, 본문에 제목에 없는 숫자(시각·건수)가 없고 제목의 핵심 낱말 60% 이상이
+ * 본문에 들어 있으면 중복이다(제목 + 날짜 + 근거만 보이게 본문을 숨긴다). 제목이 없으면 비교할 수 없어 중복이 아니다.
+ * @param {string | null | undefined} headline
+ * @param {string | null | undefined} body
+ * @returns {boolean}
+ */
+export function isRedundantBody(headline, body) {
+  const text = String(body ?? "").trim();
+  if (!text) return true;
+  const head = tokensOf(headline);
+  if (head.length === 0) return false;
+  const headNumbers = numbersOf(headline);
+  for (const n of numbersOf(text)) if (!headNumbers.has(n)) return false;
+  return head.filter((t) => text.includes(t)).length / head.length >= 0.6;
+}
+
+const WEEKDAY_LETTERS = "일월화수목금토";
+
+function parseYmd(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ""));
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null;
+  return { y, mo, d, time: date.getTime(), wd: WEEKDAY_LETTERS[date.getUTCDay()] };
+}
+
+/**
+ * 기사 날짜 표시: 근거 일정들의 날짜. 하루면 "11월 3일(화)", 여러 날이면 "11월 3일(화) ~ 5일(목)", 날짜가 없으면 null.
+ * @param {{ source_ids?: string[] }} item
+ * @param {{ id: string, date?: string | null }[] | undefined} sources
+ * @returns {string | null}
+ */
+export function articleDate(item, sources) {
+  const dates = sentenceSources(item, sources)
+    .map((s) => parseYmd(s.date))
+    .filter(Boolean)
+    .sort((a, b) => a.time - b.time);
+  if (dates.length === 0) return null;
+  const first = dates[0];
+  const last = dates[dates.length - 1];
+  const show = (x, withMonth) => `${withMonth ? `${x.mo}월 ` : ""}${x.d}일(${x.wd})`;
+  if (first.time === last.time) return show(first, true);
+  const sameMonth = first.y === last.y && first.mo === last.mo;
+  return `${show(first, true)} ~ ${show(last, !sameMonth)}`;
 }
 
 /**
@@ -200,6 +271,7 @@ export function newsCardView({ phase, offset, news, creating = false, createErro
         note: SAVED_NOTE,
         ...splitArticles(news.items, news.sources),
         issue: issueLabel(news),
+        layout: articleLayout(Array.isArray(news.items) ? news.items.length : 0),
       };
     case "pending":
       return { kind: "pending", message: "뉴스를 만들고 있어요. 다 되면 이 자리에 보여 드릴게요." };
@@ -208,7 +280,7 @@ export function newsCardView({ phase, offset, news, creating = false, createErro
     case "empty":
       return {
         kind: "empty",
-        message: "공유한 일정·할 일·문서가 없어서 뉴스를 만들지 못했어요. 공유한 뒤에 다시 확인할 수 있어요.",
+        message: "이 주에는 발행할 소식이 없어요. 공유한 일정·할 일·문서가 생기면 다시 확인할 수 있어요.",
         notice,
         ...(create ? { action: "create", actionLabel: "다시 확인하기", busy: creating || stuck } : {}),
       };

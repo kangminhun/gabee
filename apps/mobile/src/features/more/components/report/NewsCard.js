@@ -5,10 +5,10 @@ import Button from "@/shared/components/Button";
 import { colors, font, radius, spacing } from "@/theme";
 
 import { newsCardView } from "../../news/newsView";
-import { BriefList, LeadArticle } from "./NewsArticles";
+import { BriefList, LeadArticle, SingleArticle } from "./NewsArticles";
 
 /**
- * 가족 뉴스: 그 주 공유 기록으로 AI 가 만든 기사. 뉴스가 있으면 메인 기사 하나와 단신으로 펼치고,
+ * 가족 뉴스: 그 주 공유 기록으로 AI 가 만든 기사. 뉴스가 있으면 소식 수에 따라 짧은 카드 하나(1개)·메인 기사 + 단신(2~3개)·메인 기사 + 기사 목록(4개 이상)으로 펼치고,
  * 없음·만드는 중·실패 같은 상태는 같은 자리에 안내 카드로 보인다(기사를 억지로 채우지 않는다).
  * @param {{
  *   phase: "loading" | "loaded" | "error",
@@ -30,8 +30,19 @@ export default function NewsCard({ phase, offset, news, error, creating, createE
   if (v.kind === "ready") {
     return (
       <View style={styles.news}>
-        {v.lead ? <LeadArticle article={v.lead} sources={v.sources} onOpenItem={onOpenItem} /> : null}
-        <BriefList briefs={v.briefs} sources={v.sources} onOpenItem={onOpenItem} />
+        {v.layout === "single" ? <SingleArticle article={v.lead} sources={v.sources} onOpenItem={onOpenItem} /> : null}
+        {v.layout === "lead_brief" || v.layout === "lead_list" ? (
+          <>
+            <LeadArticle article={v.lead} sources={v.sources} onOpenItem={onOpenItem} />
+            <BriefList
+              briefs={v.briefs}
+              sources={v.sources}
+              mode={v.layout === "lead_list" ? "list" : "compact"}
+              onOpenItem={onOpenItem}
+            />
+          </>
+        ) : null}
+        {v.layout === "none" ? <Text style={styles.message}>이 주에는 발행할 소식이 없어요.</Text> : null}
         <Text style={styles.note}>AI가 공유 기록으로 정리했어요. {v.note}</Text>
       </View>
     );
