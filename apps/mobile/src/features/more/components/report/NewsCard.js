@@ -43,7 +43,7 @@ export default function NewsCard({ phase, offset, news, error, creating, createE
           </>
         ) : null}
         {v.layout === "none" ? <Text style={styles.message}>이 주에는 발행할 소식이 없어요.</Text> : null}
-        <Text style={styles.note}>AI가 공유 기록으로 정리했어요. {v.note}</Text>
+        {v.layout !== "none" ? <Text style={styles.note}>AI가 공유 기록으로 정리했어요. {v.note}</Text> : null}
       </View>
     );
   }

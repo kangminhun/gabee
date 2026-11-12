@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { recordDefaultOpen, recordSummary } from "../src/features/more/news/newsView.js";
 
 const WEEK = "2026-11-02";
-const ready = { status: "ready", week_start: WEEK };
+const ready = { status: "ready", week_start: WEEK, items: [{ text: "기사" }] };
 const open = (over) => recordDefaultOpen({ phase: "loaded", news: ready, weekStart: WEEK, docsStatus: "ok", ...over });
 
 test("뉴스가 읽힌 주는 기록을 접어 둔다", () => {
@@ -16,6 +16,11 @@ test("뉴스가 없는 주(아직 안 만듦·이른 주·재료 없음·실패�
   for (const status of ["not_generated", "too_early", "empty", "failed", "pending"]) {
     assert.equal(open({ news: { status, week_start: WEEK } }), true, status);
   }
+});
+
+test("읽힘 상태여도 기사가 하나도 없으면 기록을 펼친다(0개 안내와 함께)", () => {
+  assert.equal(open({ news: { status: "ready", week_start: WEEK, items: [] } }), true);
+  assert.equal(open({ news: { status: "ready", week_start: WEEK } }), true);
 });
 
 test("뉴스를 불러오지 못했으면 기록을 펼친다", () => {

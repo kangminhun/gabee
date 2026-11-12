@@ -41,6 +41,29 @@ test("제목과 같은 정보만 되풀이하는 본문은 중복으로 본다",
   assert.equal(isRedundantBody("학교 공연", ""), true);
 });
 
+test("같은 뜻을 다른 표현으로 되풀이한 본문(마쳤어요·완료 등)도 중복이다", () => {
+  assert.equal(isRedundantBody("분리수거 완료", "분리수거를 마쳤어요."), true);
+  assert.equal(isRedundantBody("가정통신문 등록", "가정통신문이 올라왔어요."), true);
+});
+
+test("제목에 없는 내용(취소·연기 등)이 한 낱말이라도 있으면 중복이 아니다 — 정보를 숨기지 않는다", () => {
+  assert.equal(isRedundantBody("학교 공연 일정", "학교 공연 일정은 취소되어 다음 주로 연기됐어요."), false);
+  assert.equal(isRedundantBody("가족 식사 약속", "가족 저녁 식사 약속이 있었어요"), false); // 저녁 이라는 새 정보
+});
+
+test("제목 낱말을 다 담고도 새 말(수량·행동·장소)이 더 있으면 숨기지 않는다", () => {
+  assert.equal(isRedundantBody("학교 공연", "학교 공연이 취소됐어요"), false);
+  assert.equal(isRedundantBody("병원 예약", "병원 예약이 두 건 있었어요"), false); // 한글 수량 두 건
+  assert.equal(isRedundantBody("할머니 생신", "할머니 생신 잔치를 이모 댁에서 열어요"), false);
+});
+
+test("기사 날짜: 윤년과 없는 날짜", () => {
+  const s = (date) => [{ id: "a", kind: "event", label: "x", date }];
+  assert.equal(articleDate({ source_ids: ["a"] }, s("2028-02-29")), "2월 29일(화)");
+  assert.equal(articleDate({ source_ids: ["a"] }, s("2027-02-29")), null);
+  assert.equal(articleDate({ source_ids: ["a"] }, undefined), null);
+});
+
 test("새 정보(시각·숫자)나 다른 내용이 있는 본문은 중복이 아니다", () => {
   assert.equal(isRedundantBody("학교 공연 일정", "화요일 오후 2시 30분에 학교 공연이 있었어요"), false);
   assert.equal(isRedundantBody("학교 공연", "분리수거를 마쳤어요"), false);
@@ -63,14 +86,14 @@ test("기사에 날짜와 보일 본문이 담긴다(중복 본문은 숨기고 
   const items = [
     { headline: "화요일, 학교 공연 일정", text: "화요일 오후 2시 30분에 학교 공연이 있었어요", source_ids: ["e1"], role: "lead" },
     { headline: "분리수거 완료", text: "분리수거를 마쳤어요", source_ids: ["t1"], role: "brief" },
-    { headline: "가족 식사 약속", text: "가족 저녁 식사 약속이 있었어요", source_ids: ["e2"], role: "brief" },
+    { headline: "가족 식사 약속", text: "가족 식사 약속이 있었어요", source_ids: ["e2"], role: "brief" },
   ];
   const { lead, briefs } = splitArticles(items, sources);
-  assert.equal(lead.body, "화요일 오후 2시 30분에 학교 공연이 있었어요");
+  assert.equal(lead.body, "화요일 오후 2시 30분에 학교 공연이 있었어요"); // 시각이라는 새 정보
   assert.equal(lead.date, "11월 3일(화)");
-  assert.equal(briefs[0].body, "분리수거를 마쳤어요"); // 제목과 다른 말이라 남긴다
+  assert.equal(briefs[0].body, ""); // 마쳤어요 는 제목 완료 의 되풀이라 숨긴다
   assert.equal(briefs[1].body, ""); // 제목과 같은 말뿐이라 숨긴다
-  assert.equal(briefs[1].text, "가족 저녁 식사 약속이 있었어요");
+  assert.equal(briefs[1].text, "가족 식사 약속이 있었어요"); // 전체 문장은 text 에 남는다
   assert.equal(briefs[1].date, "11월 5일(목)");
 });
 

@@ -30,18 +30,20 @@ function metaLine(article, sources) {
 
 /**
  * 기사 한 편을 눌러서 갈 곳이 있으면 Pressable 로, 없으면 View 로 감싼다. children 은 눌러서 갈 수 있는지(boolean)를 받아 그린다.
- * @param {{ article: object, sources: object[], onOpenItem: (route: string) => void, children: (tappable: boolean) => import("react").ReactNode }} props
+ * 읽기 이름은 화면에 보이는 내용과 같게 만든다(분류·제목·보이는 본문·날짜·근거). 본문을 그리지 않는 단신은 showBody=false.
+ * @param {{ article: object, sources: object[], showBody?: boolean, onOpenItem: (route: string) => void, children: (tappable: boolean) => import("react").ReactNode }} props
  * @returns {import("react").ReactElement}
  */
-function Tappable({ article, sources, onOpenItem, children }) {
+function Tappable({ article, sources, showBody = true, onOpenItem, children }) {
   const route = itemRoute(article.item, sources);
   if (!route) return <View>{children(false)}</View>;
   const meta = metaLine(article, sources);
+  const parts = [article.category, article.headline, showBody ? article.body : "", meta].filter(Boolean);
   return (
     <Pressable
       onPress={() => onOpenItem(route)}
       accessibilityRole="button"
-      accessibilityLabel={`${article.headline}${article.body ? `. ${article.body}` : ""}${meta ? `. ${meta}` : ""}. 일정에서 확인하기`}
+      accessibilityLabel={`${parts.join(". ")}. 일정에서 확인하기`}
     >
       {children(true)}
     </Pressable>
@@ -85,12 +87,12 @@ export function LeadArticle({ article, sources, onOpenItem }) {
 export function SingleArticle({ article, sources, onOpenItem }) {
   const meta = metaLine(article, sources);
   return (
-    <Tappable article={article} sources={sources} onOpenItem={onOpenItem}>
-      {(tappable) => (
-        <View style={styles.single}>
-          <Text style={styles.sectionLabel} accessibilityRole="header">
-            {SECTION_LABEL}
-          </Text>
+    <View style={styles.single}>
+      <Text style={styles.sectionLabel} accessibilityRole="header">
+        {SECTION_LABEL}
+      </Text>
+      <Tappable article={article} sources={sources} onOpenItem={onOpenItem}>
+        {(tappable) => (
           <View style={styles.headRow}>
             <View style={styles.briefText}>
               {article.category ? <Text style={styles.briefCategory}>{article.category}</Text> : null}
@@ -100,9 +102,9 @@ export function SingleArticle({ article, sources, onOpenItem }) {
             </View>
             {tappable ? <Ionicons name="chevron-forward" size={16} color={colors.accent} /> : null}
           </View>
-        </View>
-      )}
-    </Tappable>
+        )}
+      </Tappable>
+    </View>
   );
 }
 
@@ -121,7 +123,13 @@ export function BriefList({ briefs, sources, mode, onOpenItem }) {
       {briefs.map((article, i) => {
         const meta = metaLine(article, sources);
         return (
-          <Tappable key={`${i}-${article.headline}`} article={article} sources={sources} onOpenItem={onOpenItem}>
+          <Tappable
+            key={`${i}-${article.headline}`}
+            article={article}
+            sources={sources}
+            showBody={mode === "list"}
+            onOpenItem={onOpenItem}
+          >
             {(tappable) => (
               <View style={[styles.brief, i > 0 ? styles.briefBorder : null]}>
                 <View style={styles.headRow}>

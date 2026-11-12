@@ -148,12 +148,21 @@ export function articleLayout(count) {
 }
 
 const SPLIT = /[\s.,!?·~…"'“”‘’()[\]{}\-–—:;/]+/;
-const tokensOf = (text) => String(text ?? "").split(SPLIT).filter((t) => t.length >= 2);
-const numbersOf = (text) => new Set(String(text ?? "").match(/\d+/g) ?? []);
 
 /**
- * 본문이 제목과 같은 정보만 되풀이하는지. 본문이 비었거나, 본문에 제목에 없는 숫자(시각·건수)가 없고 제목의 핵심 낱말 60% 이상이
- * 본문에 들어 있으면 중복이다(제목 + 날짜 + 근거만 보이게 본문을 숨긴다). 제목이 없으면 비교할 수 없어 중복이 아니다.
+ * 글을 낱말(공백·문장부호 기준)로 나눈다. 빈 조각은 버린다.
+ * @param {string | null | undefined} text
+ * @returns {string[]}
+ */
+const wordsOf = (text) => String(text ?? "").split(SPLIT).filter(Boolean);
+
+// 일정을 일정으로 알리는 상투 표현(서버가 약속 본문에 요구하는 표현과 완료·등록 표현). 제목과 같은 말을 다시 하는 데만 쓰이므로 새 정보가 아니다.
+const BOILERPLATE = ["있었", "잡혀", "예정", "등록", "공유", "마쳤", "완료", "올라왔", "올렸", "일정", "약속"];
+
+/**
+ * 본문이 제목과 같은 정보만 되풀이하는지. 본문이 비었거나, 본문의 **모든 낱말**이 제목의 낱말(조사가 붙은 꼴 포함)이거나 일정 상투 표현이면
+ * 중복이다(제목 + 날짜 + 근거만 보이게 본문을 숨긴다). 제목에 없는 낱말(숫자·시각·취소·연기·수량 등)이 하나라도 있으면 새 정보라 숨기지 않는다.
+ * 제목이 없으면 비교할 수 없어 중복이 아니다.
  * @param {string | null | undefined} headline
  * @param {string | null | undefined} body
  * @returns {boolean}
@@ -161,15 +170,19 @@ const numbersOf = (text) => new Set(String(text ?? "").match(/\d+/g) ?? []);
 export function isRedundantBody(headline, body) {
   const text = String(body ?? "").trim();
   if (!text) return true;
-  const head = tokensOf(headline);
+  const head = wordsOf(headline).filter((w) => w.length >= 2);
   if (head.length === 0) return false;
-  const headNumbers = numbersOf(headline);
-  for (const n of numbersOf(text)) if (!headNumbers.has(n)) return false;
-  return head.filter((t) => text.includes(t)).length / head.length >= 0.6;
+  const covered = (w) => head.some((h) => w.includes(h) || h.includes(w)) || BOILERPLATE.some((b) => w.includes(b));
+  return wordsOf(text).every(covered);
 }
 
 const WEEKDAY_LETTERS = "일월화수목금토";
 
+/**
+ * "YYYY-MM-DD" 를 달력 날짜(기기 시간대와 무관한 UTC 기준)로 읽는다. 형식이 틀리거나 없는 날짜(2월 30일 등)면 null.
+ * @param {unknown} value
+ * @returns {{ y: number, mo: number, d: number, time: number, wd: string } | null}
+ */
 function parseYmd(value) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ""));
   if (!m) return null;
@@ -234,7 +247,7 @@ export function recordDefaultOpen({ phase, news, weekStart, docsStatus }) {
   if (docsStatus === "failed") return true;
   if (phase === "error") return true;
   if (phase !== "loaded" || news?.week_start !== weekStart) return false;
-  return news.status !== "ready";
+  return news.status !== "ready" || !(Array.isArray(news.items) && news.items.length > 0);
 }
 
 /**
