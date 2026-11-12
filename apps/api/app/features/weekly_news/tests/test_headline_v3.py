@@ -89,15 +89,96 @@ def test_weekday_in_headline_must_match_or_the_headline_is_dropped(sources):
     assert bad.items[0].headline is None and bad.items[0].text == "학교 공연이 있었어요"
 
 
-def test_a_grouped_article_may_mention_any_weekday_of_its_sources(sources):
+def test_an_article_grouping_different_days_may_not_use_weekday_words(sources):
+    """요일을 일정별로 연결해 검증할 수 없으므로(요일을 뒤바꿔도 집합은 같다) 날짜가 다른 기록을 묶은 기사는 요일을 쓰지 않는다."""
     show, dinner = (
         sid(sources, "학교 공연"),
         sid(sources, "가족 저녁 식사"),
     )  # 화·수, 같은 종류(event)
-    text = "화요일 학교 공연과 수요일 가족 저녁 식사 일정이 있었어요"
-    assert len(ok(run(sources, [art(text, [show, dinner])])).items) == 1
-    wrong = "금요일 학교 공연과 수요일 가족 저녁 식사 일정이 있었어요"
-    assert isinstance(run(sources, [art(wrong, [show, dinner])]), Failed)
+    for text in (
+        "화요일 학교 공연과 수요일 가족 저녁 식사 일정이 있었어요",
+        "수요일 학교 공연과 화요일 가족 저녁 식사 일정이 있었어요",  # 뒤바꿈
+    ):
+        assert isinstance(run(sources, [art(text, [show, dinner])]), Failed), text
+    plain = "학교 공연과 가족 저녁 식사 일정이 있었어요"
+    res = ok(run(sources, [art(plain, [show, dinner], "화요일, 학교 공연 일정")]))
+    assert len(res.items) == 1 and res.items[0].headline is None  # 헤드라인의 요일도 마찬가지
+
+
+def test_a_grouped_article_on_the_same_day_may_use_that_weekday():
+    srcs = build_sources(
+        [rec("event", "a", "학교 공연", D10), rec("event", "b", "가족 저녁 식사", D10)]
+    )
+    text = "화요일에 학교 공연과 가족 저녁 식사 일정이 있었어요"
+    assert len(ok(run(srcs, [art(text, [srcs[0].id, srcs[1].id])])).items) == 1
+
+
+def test_a_weekday_word_inside_a_quoted_title_is_not_a_claim():
+    srcs = build_sources(
+        [rec("event", "a", "금요일의 약속", D10)]
+    )  # 화요일 일정의 제목이 금요일의 약속
+    assert len(ok(run(srcs, [art("금요일의 약속 일정이 있었어요", [srcs[0].id])])).items) == 1
+    assert isinstance(run(srcs, [art("금요일에 약속 일정이 있었어요", [srcs[0].id])]), Failed)
+
+
+@pytest.mark.parametrize("variant", ["금 요일", "금요 일", "금욜", "금 욜"])
+def test_spacing_and_short_forms_do_not_hide_a_weekday(sources, variant):
+    show = sid(sources, "학교 공연")
+    text = f"{variant} 학교 공연 일정이 있었어요"
+    if variant == "금요 일":
+        # '요 일' 처럼 요와 일 사이를 띄운 것은 요일 낱말이 아니라 일반 글이다(검증 대상 아님)
+        assert len(ok(run(sources, [art(text, [show])])).items) == 1
+    else:
+        assert isinstance(run(sources, [art(text, [show])]), Failed), variant
+        bad = ok(run(sources, [art("학교 공연 일정이 있었어요", [show], f"{variant}, 학교 공연")]))
+        assert bad.items[0].headline is None
+
+
+def test_pseudonym_token_counts_short_in_the_first_check_and_real_length_in_the_second():
+    """복원 전에는 이름이 2자로 복원되는 경우까지 살리려고 토큰을 2자로 센다(복원 뒤 검증이 실제 길이로 다시 본다)."""
+    srcs = build_sources([rec("event", "a", "[PERSON_1] 학교 공연", D10)])
+    twenty = "[PERSON_1]" + "가" * 18  # 이름이 2자로 복원되면 20자
+    twenty_one = "[PERSON_1]" + "가" * 19
+    assert (
+        ok(run(srcs, [art("[PERSON_1] 학교 공연이 있었어요", [srcs[0].id], twenty)]))
+        .items[0]
+        .headline
+        == twenty
+    )
+    assert (
+        ok(run(srcs, [art("[PERSON_1] 학교 공연이 있었어요", [srcs[0].id], twenty_one)]))
+        .items[0]
+        .headline
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["월·화요일에", "월, 화요일에", "월~화요일에", "11월 10일(수)에", "11월 10일 (수) 에"],
+)
+def test_weekday_lists_and_parenthesized_weekdays_are_checked(sources, phrase):
+    """범위·나열("월·화요일")은 모든 글자를, 날짜 표기 "11월 10일(수)" 의 괄호 요일도 근거와 대조한다."""
+    show = sid(sources, "학교 공연")  # 화요일
+    assert isinstance(run(sources, [art(f"{phrase} 학교 공연 일정이 있었어요", [show])]), Failed), (
+        phrase
+    )
+
+
+def test_the_correct_weekday_in_a_parenthesized_date_is_fine(sources):
+    show = sid(sources, "학교 공연")
+    assert (
+        len(ok(run(sources, [art("11월 10일(화)에 학교 공연 일정이 있었어요", [show])])).items) == 1
+    )
+
+
+def test_prompt_matches_what_the_server_requires_of_event_text():
+    from app.features.weekly_news.evidence import SCHEDULE_WORDS
+
+    for phrase in ("있었어요", "잡혀 있었어요"):
+        assert phrase in generate.SYSTEM
+    assert "시간대" in generate.SYSTEM  # 시각이 없으면 저녁·오후 같은 시간대 표현을 지어내지 않는다
+    assert "있었" in SCHEDULE_WORDS
 
 
 def test_each_weekday_word_is_checked_not_only_the_first(sources):
