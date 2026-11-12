@@ -167,3 +167,65 @@ def test_proxy_settings_come_back_after_the_block(monkeypatch):
         assert "HTTPS_PROXY" not in os.environ and urllib.request.getproxies() == {}
     assert os.environ["HTTPS_PROXY"] == "http://127.0.0.1:9"
     assert (urllib.request.getproxies, httpx_utils.getproxies) == before
+
+
+def test_a_client_built_before_the_block_still_cannot_reach_a_loopback_proxy(monkeypatch):
+    """진입 전 환경 프록시로 만든 클라이언트는 프록시 설정을 이미 쥐고 있다. 루프백 연결 자체를 막아 둔다."""
+    from evals.agent_eval import network
+
+    port, state, close = _loopback_listener()
+    try:
+        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{port}")
+        client = httpx.Client(timeout=1)  # 차단 전에 만든다(프록시 설정을 가져간다)
+        with network.block_network():
+            with pytest.raises(Exception):  # noqa: B017, PT011
+                client.get("http://prebuilt-client.invalid/")
+            assert state["accepted"] == 0
+        client.close()
+    finally:
+        close()
+
+
+def test_loopback_sockets_the_process_opens_itself_still_work_during_the_block():
+    """asyncio 의 socketpair 처럼 차단 중에 이 프로세스가 bind 한 루프백 포트는 연결된다."""
+    import asyncio
+
+    from evals.agent_eval import network
+
+    async def go():
+        return await asyncio.sleep(0, "ok")
+
+    with network.block_network():
+        assert asyncio.run(go()) == "ok"
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        client = socket.create_connection(server.getsockname(), 1)
+        client.close()
+        server.close()
+
+
+def test_the_block_cannot_be_opened_twice_at_once_and_everything_is_restored():
+    import urllib.request
+
+    from evals.agent_eval import network
+
+    before = (
+        socket.getaddrinfo,
+        socket.socket.connect,
+        socket.socket.bind,
+        urllib.request.getproxies,
+    )
+    with network.block_network():
+        with pytest.raises(RuntimeError, match="겹쳐"):
+            with network.block_network():
+                pass
+        assert socket.getaddrinfo is not before[0]  # 바깥 구간은 그대로 켜져 있다
+    assert (
+        socket.getaddrinfo,
+        socket.socket.connect,
+        socket.socket.bind,
+        urllib.request.getproxies,
+    ) == before
+    with network.block_network():  # 거부된 뒤에도 다시 열 수 있다
+        pass
