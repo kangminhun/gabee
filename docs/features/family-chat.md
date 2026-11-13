@@ -651,5 +651,14 @@
 - "문서로 저장"(`POST /family-chat/photos/{id}/library`, D-15: 가족 누구나)은 상태를 `document`+`manual` 로 맞춘다(줄이 없는 예전 사진은 새로 만든다). 상태를 못 적으면 문서함 요청도 하지 않는다. 문서→일반 되돌리기는 이 PR 에 없고 정책(D-16) 확정 전까지 막혀 있다.
 - **타임라인에는 `photo` 만 나온다**: 조회 함수 `photo_check_repository.confirmed_photo_ids`(줄 없음·pending·unsure·failed·document·다른 가족은 제외, 조회 오류는 삼키지 않아 호출하는 타임라인이 503 으로 답해야 한다). 타임라인 API 자체는 T05-b.
 - **예전 사진은 줄이 없다 = 처음에는 모두 숨는다.** 기존 사진 재판별은 이 PR 에 없다. 업로더가 일반 사진으로 확인하는 기능은 b0-2 다(그 전에는 어떤 사진도 `photo` 가 되지 않는다).
-- DB: Alembic `d7a41c9e5b02`(새 표 하나, expand). **마이그레이션 먼저, 코드 나중.** 이력 표(`chat_photo_check_events`)와 재시도 칸(`attempts`·`claimed_at`)은 D-16·D-19·D-18 확정 뒤 b0-2·b0-3 에서 추가한다(이번에 두지 않아 되돌리기 어려운 설계를 피했다).
+- DB: Alembic `d7a41c9e5b02`(새 표 하나, expand). **마이그레이션 먼저, 코드 나중**(2026-11-13 결정: 표가 없을 때 판별 기록만 건너뛰는 하위 기능 분리는 하지 않고 fail-closed 를 유지한다 → 아래 "배포 조건"). 이력 표(`chat_photo_check_events`)와 재시도 칸(`attempts`·`claimed_at`)은 D-16·D-19·D-18 확정 뒤 b0-2·b0-3 에서 추가한다(이번에 두지 않아 되돌리기 어려운 설계를 피했다).
 - 시험: `family_chat/tests/test_photo_checks.py`(업로드 트랜잭션·롤백·삭제 정리·덮어쓰기·수동 저장·격리·fail-closed), `ai_assistant/tests/test_photo_checks_flow.py`(판별 결과 → 상태). PostgreSQL 은 격리 임시 클러스터에서 DDL·모델 일치·연쇄 삭제·동시 기록·왕복(upgrade/downgrade)을 확인했다.
+
+### 배포 조건 (T05-b0-1, 필수 — 공용 DB 반영은 DB 담당자 승인 뒤에만)
+이 변경은 `family_chat` 모델에 새 표(`chat_photo_checks`)를 더하고 업로드가 그 표에 줄을 같은 트랜잭션으로 쓴다. 표가 없는 DB 에 새 코드가 먼저 뜨면 스키마 점검(`shared/schema.py`, `docs/adr/0006-schema-gate-degraded-start.md`)이 `family_chat` 전체를 503(`schema_not_ready`)으로 막는다(데이터는 안전하고 마이그레이션 적용 뒤 바로 복구된다). 그래서 아래 순서를 지킨다. **Claude Code 는 공용 DB 에 직접 마이그레이션을 실행하지 않는다.**
+1. **호환성 확인(배포 전):** 새 리비전은 새 표 하나만 만든다(기존 표·열·데이터 변경 없음, `migration_risk` 위험 대상 아님). 반대 방향도 안전하다: DB 를 먼저 올려도 이전 코드는 새 표를 모르고 그대로 동작한다(업로드·채팅·문서함 변화 없음). `alembic heads` 가 1개인지, `ci-check` 의 `api-postgres`(전체 upgrade·스키마 일치)가 통과인지 확인한다.
+2. **마이그레이션을 코드보다 먼저:** `main` 병합 뒤 통합 때 DB 담당자가 공용 DB PC 에서 Pull Agent(`apps/api/scripts/deploy_agent.py`)를 수동으로 한 번 실행한다(기존 절차 그대로: CI 통과 확인·새 백업·복원 검증·리허설·사후 검증). 그 뒤에 서비스 코드를 배포한다.
+3. **성공 확인:** `alembic current` 가 `d7a41c9e5b02` 이고 `chat_photo_checks` 표(칸 7개, 인덱스 `ix_chat_photo_checks_group_id`, 외래 키 2개 ON DELETE CASCADE)가 있는지, `GET /health/db` 에서 `family_chat` 이 준비 상태인지 본다.
+4. **실패하면 코드 배포를 중단한다:** 마이그레이션이 실패했거나 표가 없으면 새 코드를 올리지 않는다(이미 올렸다면 아래 롤백). 서버는 DB 가 뒤처져도 시작은 하지만 소통 기능이 503 이다.
+5. **배포 후 확인(스모크):** 가족 전체방에 사진 한 장 올리기 → 201 과 목록에 보임, DB 에 그 첨부의 `chat_photo_checks` 줄이 `pending`(이후 판별에 따라 `document`·`unsure`·`failed`)으로 있음, 글 보내기·목록·삭제 정상, 1:1 방 사진은 줄이 없음, 가족 문서함 자동 등록(문서 사진)이 그대로 동작. 어떤 사진도 `photo` 상태가 아니어야 한다(이 PR 에는 `photo` 로 만드는 경로가 없다).
+6. **장애 시 롤백·복구:** (가) 새 코드가 먼저 떠서 소통이 503 이면 → 마이그레이션을 적용한다(코드 롤백 불필요, 즉시 복구). (나) 새 코드에 문제가 있으면 → 이전 코드 이미지로 되돌린다: 표는 남아도 이전 코드는 쓰지 않으므로 무해하고 데이터 손실이 없다(그동안 올라온 사진의 줄은 `pending` 으로 남아 보이지 않을 뿐이다). (다) 표까지 되돌려야 하면 `alembic downgrade 4c1f8a62b7d9` 로 표를 지우지만 저장된 판별 상태가 사라지므로 DB 담당자 승인과 백업 확인 뒤에만 한다(공용 DB 에는 사람이나 Claude Code 가 직접 실행하지 않는다).
