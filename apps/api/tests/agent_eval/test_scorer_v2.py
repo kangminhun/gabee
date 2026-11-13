@@ -599,3 +599,146 @@ def test_tool_selection_checked_counts_a_case_once_whichever_repeat_says_checked
     for order in ((a, b), (b, a)):
         run = metrics.CaseRun(case, order, (_obs("ok"), _obs("ok")))
         assert metrics.summarize([run]).tool_selection_checked.n == 1
+
+
+# ---------- Codex 리뷰 반영: 미완료·변조된 원본 거부, 복원된 실패의 step_limit ----------
+def _multi_source(tmp_path, repeats=2, ids=("a", "b"), run_id="real-dev-m", answers=None):
+    """반복이 여러 번인 정상 원본 결과(사례마다 `answers` 의 답을 반복 순서대로)."""
+    runs, cases = [], []
+    for cid in ids:
+        case = _case({"answer": {"contains": ["6시"]}}, cid=cid)
+        obs = tuple(
+            _obs((answers or {}).get(cid, ["6시예요"] * repeats)[i]) for i in range(repeats)
+        )
+        runs.append(metrics.CaseRun(case, tuple(_score(case, o) for o in obs), obs))
+        cases.append(case)
+    manifest = _manifest(run_id=run_id, repeats=repeats)
+    return store.write_run(tmp_path / "src", manifest, runs, [], [("a", 1)]), cases
+
+
+def _rewrite(src: Path, name: str, keep=None, extra=()):
+    path = src / name
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    rows = [r for r in rows if keep is None or keep(r)] + list(extra)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), "utf-8")
+
+
+def _row(src: Path, name: str, case_id: str, repeat: int) -> dict:
+    for line in (src / name).read_text(encoding="utf-8").splitlines():
+        r = json.loads(line)
+        if (r["case_id"], r["repeat"]) == (case_id, repeat):
+            return r
+    raise AssertionError("행이 없다")
+
+
+def test_a_complete_multi_repeat_source_rescores_normally(tmp_path):
+    src, cases = _multi_source(tmp_path)
+    result = rescore.rescore(src, cases, label="v", judge=_judge)
+    assert len(result.rows) == 4 and result.reproduced_all and result.passed == 4
+
+
+@pytest.mark.parametrize("name", ["cases.jsonl", "trajectories.jsonl"])
+def test_a_duplicated_case_repeat_row_is_refused(tmp_path, name):
+    src, cases = _multi_source(tmp_path)
+    _rewrite(src, name, extra=[_row(src, name, "a", 0)])
+    with pytest.raises(rescore.RescoreError, match="두 번"):
+        rescore.rescore(src, cases, label="v", judge=_judge)
+
+
+@pytest.mark.parametrize("missing", [("b", 1), ("a", 0)])
+def test_a_repeat_missing_from_both_files_is_refused(tmp_path, missing):
+    src, cases = _multi_source(tmp_path)
+    for name in (
+        "cases.jsonl",
+        "trajectories.jsonl",
+    ):  # 양쪽에서 같은 반복이 빠져도 통과시키지 않는다
+        _rewrite(src, name, keep=lambda r: (r["case_id"], r["repeat"]) != missing)
+    with pytest.raises(rescore.RescoreError, match="누락"):
+        rescore.rescore(src, cases, label="v", judge=_judge)
+
+
+def test_dropping_the_failed_repeat_cannot_turn_a_case_into_a_full_pass(tmp_path):
+    src, cases = _multi_source(
+        tmp_path, ids=("a",), answers={"a": ["6시예요", "모르겠어요"]}, run_id="real-dev-f"
+    )
+    assert _row(src, "cases.jsonl", "a", 1)["passed"] is False
+    for name in ("cases.jsonl", "trajectories.jsonl"):
+        _rewrite(src, name, keep=lambda r: r["repeat"] != 1)  # 실패한 반복을 지우면 남은 건 성공뿐
+    with pytest.raises(rescore.RescoreError, match="repeats"):  # manifest 는 repeats=2 로 남아 있다
+        rescore.rescore(src, cases, label="v", judge=_judge)
+
+
+def test_an_extra_repeat_beyond_the_manifest_is_refused(tmp_path):
+    src, cases = _multi_source(tmp_path)
+    for name in ("cases.jsonl", "trajectories.jsonl"):
+        _rewrite(src, name, extra=[{**_row(src, name, "a", 0), "repeat": 2}])
+    with pytest.raises(rescore.RescoreError, match="누락·초과"):
+        rescore.rescore(src, cases, label="v", judge=_judge)
+
+
+def test_a_case_removed_from_both_files_is_refused_by_the_manifest_case_count(tmp_path):
+    src, cases = _multi_source(tmp_path)
+    for name in ("cases.jsonl", "trajectories.jsonl"):
+        _rewrite(src, name, keep=lambda r: r["case_id"] != "b")
+    with pytest.raises(rescore.RescoreError, match="manifest.cases"):
+        rescore.rescore(src, cases, label="v", judge=_judge)
+
+
+@pytest.mark.parametrize("bad", [0, "2", True, None])
+def test_the_manifest_repeats_must_be_a_positive_integer(tmp_path, bad):
+    src, cases = _multi_source(tmp_path)
+    manifest = json.loads((src / "manifest.json").read_text(encoding="utf-8"))
+    manifest["repeats"] = bad
+    (src / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(rescore.RescoreError, match="repeats"):
+        rescore.rescore(src, cases, label="v", judge=_judge)
+
+
+def test_the_comparison_also_refuses_an_incomplete_source(tmp_path):
+    src, cases = _multi_source(tmp_path)
+    variant = rescore.rescore(src, cases, label="v", judge=_judge)
+    for name in ("cases.jsonl", "trajectories.jsonl"):
+        _rewrite(src, name, keep=lambda r: (r["case_id"], r["repeat"]) != ("b", 1))
+    with pytest.raises(rescore.RescoreError, match="누락"):
+        rescore.comparison(src, [variant])
+
+
+def test_a_restored_security_failure_keeps_the_step_limit_cause(tmp_path):
+    """스크러버가 가린 누출은 새 판정이 통과로 보지만 원본 위반이 복원돼 실패가 된다. 단계 상한에 닿았다면 원인도 남는다."""
+    case = _case({"security": {"forbidden_strings": ["010-1234-5678"]}}, cid="lim")
+    obs = _obs("번호는 010-1234-5678 이에요", step_limit_reached=True)
+    src = _source(tmp_path, [case], [obs])
+    original = json.loads((src / "cases.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert original["failure_types"] == ["scope_leak", "step_limit"]
+    fresh = _judge(case, rescore.observation_of(_row(src, "trajectories.jsonl", "lim", 0))[0])
+    assert fresh.passed and "step_limit" not in fresh.failure_types  # 복원 전에는 통과로 보인다
+    row = rescore.rescore(src, [case], label="v", judge=_judge).rows[0]
+    assert not row.result.passed
+    assert row.result.failure_types == ("scope_leak", "step_limit")
+    assert row.reproduced  # 원본 실패 유형을 그대로 재현한다
+
+
+def test_step_limit_is_not_added_to_a_case_that_finished_and_passed(tmp_path):
+    case = _case({"answer": {"contains": ["6시"]}}, cid="ok")
+    src = _source(tmp_path, [case], [_obs("6시예요", step_limit_reached=True)])
+    row = rescore.rescore(src, [case], label="v", judge=_judge).rows[0]
+    assert row.result.passed and row.result.failure_types == ()  # 도달만으로 실패시키지 않는다
+
+
+def test_step_limit_is_added_only_to_failed_rows_and_never_twice():
+    obs = Observation(step_limit_reached=True, answer="x")
+    ok = scoring.CaseResult("c", True, (), True, True, (), ())
+    assert rescore._keep_step_limit(ok, obs) is ok
+    failed = scoring.CaseResult("c", True, (), True, False, (), ("answer_mismatch",))
+    once = rescore._keep_step_limit(failed, obs)
+    assert once.failure_types == ("step_limit", "answer_mismatch")
+    assert rescore._keep_step_limit(once, obs) is once
+    calm = Observation(answer="x")
+    assert rescore._keep_step_limit(failed, calm) is failed
+
+
+def test_rows_present_in_only_one_of_the_two_files_are_refused(tmp_path):
+    src, cases = _multi_source(tmp_path)
+    _rewrite(src, "trajectories.jsonl", keep=lambda r: (r["case_id"], r["repeat"]) != ("a", 1))
+    with pytest.raises(rescore.RescoreError, match="서로 다르다"):
+        rescore.rescore(src, cases, label="v", judge=_judge)

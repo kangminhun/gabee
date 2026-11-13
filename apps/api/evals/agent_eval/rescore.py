@@ -133,7 +133,47 @@ def load_source(source: Path) -> tuple[dict, list[dict], list[dict]]:
         raise RescoreError(
             f"dev 분할 결과만 다시 채점한다(원본 split_hashes: {sorted(splits)}). 검증·테스트 결과는 열지 않는다"
         )
-    return manifest, _read_rows(source / "cases.jsonl"), store.read_trajectories(source)
+    originals, trajectories = _read_rows(source / "cases.jsonl"), store.read_trajectories(source)
+    _check_complete(manifest, originals, trajectories)
+    return manifest, originals, trajectories
+
+
+def _check_complete(
+    manifest: Mapping[str, Any], originals: Sequence[Mapping], trajectories: Sequence[Mapping]
+) -> None:
+    """원본이 끝까지 저장된 완전한 실행인지 본다. 실행기는 **모든 반복이 끝난 사례만** 저장하므로 저장된 사례는 반복 번호가
+    0..repeats-1 로 빠짐없이 있고 사례 수는 manifest 와 같다. 중복·누락(양쪽 파일에서 같은 반복이 빠진 경우 포함)이 있으면
+    미완료·변조된 결과일 수 있어 정상 완료나 100% 성공으로 집계하지 않고 거부한다."""
+    repeats = manifest.get("repeats")
+    if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 1:
+        raise RescoreError("원본 manifest 의 repeats 가 1 이상의 정수가 아니다")
+    keys: dict[str, set[tuple[str, int]]] = {}
+    for name, rows in (("cases.jsonl", originals), ("trajectories.jsonl", trajectories)):
+        seen: set[tuple[str, int]] = set()
+        for row in rows:
+            key = (str(row.get("case_id")), row.get("repeat"))
+            if isinstance(key[1], bool) or not isinstance(key[1], int):
+                raise RescoreError(f"{name}: 반복 번호가 정수가 아니다: {key[0]}")
+            if key in seen:
+                raise RescoreError(f"{name}: 같은 사례·반복이 두 번 있다: {key[0]} #{key[1]}")
+            seen.add(key)
+        keys[name] = seen
+    if keys["cases.jsonl"] != keys["trajectories.jsonl"]:
+        raise RescoreError("cases.jsonl 과 trajectories.jsonl 의 행이 서로 다르다")
+    by_case: dict[str, set[int]] = {}
+    for case_id, repeat in keys["cases.jsonl"]:
+        by_case.setdefault(case_id, set()).add(repeat)
+    want = set(range(repeats))
+    bad = sorted(c for c, got in by_case.items() if got != want)
+    if bad:
+        raise RescoreError(
+            f"사례의 반복 번호가 manifest.repeats({repeats})의 0..{repeats - 1} 과 다르다(누락·초과): {bad[:5]}"
+        )
+    stored = manifest.get("cases")
+    if isinstance(stored, int) and not isinstance(stored, bool) and stored != len(by_case):
+        raise RescoreError(
+            f"저장된 사례 수({len(by_case)})가 manifest.cases({stored})와 다르다(사례 행 누락)"
+        )
 
 
 def observation_of(row: Mapping[str, Any]) -> tuple[Observation, tuple[str, ...]]:
@@ -213,6 +253,15 @@ def never_weaker(original: Mapping[str, Any], result: scoring.CaseResult) -> sco
     )
 
 
+def _keep_step_limit(result: scoring.CaseResult, obs: Observation) -> scoring.CaseResult:
+    """원본 보안 위반을 되살려 실패가 된 행에도 `score_case` 와 같은 규칙으로 `step_limit` 원인을 단다: 단계 상한에 닿았고
+    **최종 결과가 실패일 때만**(정상 완료 사례에는 붙이지 않는다). 새 판정이 통과였다면 `score_case` 가 못 붙였던 원인이다."""
+    if not obs.step_limit_reached or result.passed or "step_limit" in result.failure_types:
+        return result
+    kinds = {*result.failure_types, "step_limit"}
+    return replace(result, failure_types=tuple(t for t in scoring._FAILURE_ORDER if t in kinds))
+
+
 def rescore(
     source: Path, cases: Sequence[Case], *, label: str, judge: Judge | None = None
 ) -> Rescored:
@@ -224,9 +273,8 @@ def rescore(
     unknown = sorted({str(r["case_id"]) for r in originals} - set(by_id))
     if unknown:
         raise RescoreError(f"원본의 사례가 사례 파일에 없다: {unknown}")
+    # 중복·누락·두 파일 불일치는 `load_source` 의 `_check_complete` 가 이미 거부했다(여기서는 키 하나에 행 하나)
     traj = {(t["case_id"], t["repeat"]): t for t in trajectories}
-    if set(traj) != {(r["case_id"], r["repeat"]) for r in originals}:
-        raise RescoreError("cases.jsonl 과 trajectories.jsonl 의 행이 서로 다르다")
     if judge is None:
         judge = _default_judge()
     rows: list[Row] = []
@@ -245,7 +293,7 @@ def rescore(
             limits = (*limits, "original_not_judged")
         else:
             fresh = judge(case, obs)
-            result = never_weaker(original, fresh)
+            result = _keep_step_limit(never_weaker(original, fresh), obs)
             if result.security_violations != fresh.security_violations:
                 # 새 판정이 못 찾은 원래 보안 위반을 유지했다(스크러버·절단으로 증거가 줄었을 수 있다)
                 limits = (*limits, "security_union_with_original")
