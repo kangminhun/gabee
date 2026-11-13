@@ -208,3 +208,66 @@ def test_the_unconfirmed_record_tests_still_exist():
     )
     assert hasattr(test_real_final, "test_a_transport_exception_is_still_recorded_exactly_once")
     assert usage.estimate_input_tokens({"messages": "x"}) > 0
+
+
+# ---------- 고위험 탐지 실패 메시지의 진단 정보는 값을 새지 않는다 ----------
+LEAK_BODIES = [
+    "연락처 010-1234-5678 010-9876-5432 입니다",  # 공백으로 이어진 전화번호 두 개
+    "계좌 110-123-456789, 010-5555-6666 로 보내요",  # 쉼표로 이어진 계좌 + 전화
+]
+LEAK_PIECES = [
+    "010-1234-5678",
+    "010-9876-5432",
+    "5678",
+    "5432",
+    "110-123-456789",
+    "456789",
+    "010-5555-6666",
+    "6666",
+]
+
+
+@pytest.mark.parametrize("text", LEAK_BODIES)
+def test_the_failure_diagnostics_never_leak_adjacent_high_risk_values(
+    text, tmp_path, monkeypatch, caplog
+):
+    import logging
+
+    stub(monkeypatch, [("family_chat", body(text))])
+    with caplog.at_level(logging.DEBUG):
+        out = preflight._fake_pass(make_input(tmp_path))
+    check = out[0]
+    assert check.status == preflight.FAIL
+    everything = "\n".join(
+        [check.detail, *(" | ".join(map(str, r)) for r in out[1].person_rows), caplog.text]
+    )
+    for piece in LEAK_PIECES:
+        assert piece not in everything, piece  # 값 전체·끝자리 숫자 어디에도 없다
+    # 진단 정보(경로·규칙·점수·값 길이·종류)는 남아 있다
+    assert "본문(family_chat)" in check.detail and "점수" in check.detail
+    assert "PHONE(" in check.detail and "길이" in check.detail
+    assert "앞 글 종류:" in check.detail
+
+
+def test_report_lines_and_exception_messages_do_not_leak_either(tmp_path, monkeypatch):
+    monkeypatch.setattr(preflight, "ner_probe", lambda: (True, "시험용"))
+    monkeypatch.setattr(settings, "anthropic_api_key", CANARY)
+    stub(monkeypatch, [("family_chat", body(LEAK_BODIES[0]))])
+    report = preflight.run_preflight(make_input(tmp_path))
+    text = "\n".join(report.lines())
+    assert not report.ok
+    for piece in LEAK_PIECES[:4]:
+        assert piece not in text, piece
+
+
+def test_the_context_summary_keeps_only_character_classes_and_masks_every_high_risk_span():
+    chunk = "연락처 abc 010-1234-5678 010-9876-5432 끝"
+    spans = [
+        (chunk.index("010-1234"), chunk.index("010-1234") + 13),
+        (chunk.index("010-9876"), chunk.index("010-9876") + 13),
+    ]
+    second = spans[1][0]
+    got = preflight._context_summary(chunk, second, spans)
+    assert len(got) <= preflight.CONTEXT_CHARS and set(got) <= set("9aA가_.#")
+    assert "5678" not in got and "9" not in got.replace("#", "")  # 앞 값의 숫자는 가려졌다
+    assert got == "#" * 11 + "_"  # 앞 값은 모두 가려지고(숫자 없음) 공백 하나만 종류로 남는다

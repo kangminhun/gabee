@@ -85,6 +85,32 @@ def _person_names() -> tuple[str, ...]:
     )
 
 
+CONTEXT_CHARS = 12  # 고위험 탐지 실패 메시지에 넣는 '앞 글 종류' 요약의 최대 길이(글자 수)
+
+
+def _char_class(ch: str) -> str:
+    if ch == "#":
+        return "#"  # 가려진 고위험 구간
+    if ch.isdigit():
+        return "9"
+    if ch.isspace():
+        return "_"
+    if "a" <= ch.lower() <= "z" and ch.isascii():
+        return "a"
+    if "가" <= ch <= "힣" or "ㄱ" <= ch <= "ㅣ":
+        return "가"
+    return "."
+
+
+def _context_summary(chunk: str, start: int, high_spans: list[tuple[int, int]]) -> str:
+    """값 바로 앞 글을 **글자 종류로만** 요약한다(원문을 넣지 않는다). 같은 글의 고위험 구간을 모두 먼저 `#` 로 가린 뒤 숫자 9·영문 a·한글 가·공백 _·기호 .
+    으로 바꾼다(길이는 `CONTEXT_CHARS` 이하). 인접한 다른 고위험 값의 끝자리 숫자 등이 진단 정보로 새지 않게 하려는 것이다."""
+    masked = list(chunk)
+    for a, b in high_spans:
+        masked[a:b] = "#" * (b - a)
+    return "".join(_char_class(ch) for ch in masked[max(0, start - CONTEXT_CHARS) : start])
+
+
 class TripwireCalled(AssertionError):
     """점검 중 실제 전송 함수가 불렸다(일어나면 안 된다)."""
 
@@ -406,10 +432,15 @@ def _fake_pass(inp: PreflightInput) -> tuple[Check, list[dict], int]:
                     kind = str(span.kind.value)
                     kinds_seen[kind] = kinds_seen.get(kind, 0) + 1
                     if kind in HIGH_KINDS:
-                        # 원인 추적용: 경로·탐지 규칙·점수·값 바로 앞 글(값 자체는 적지 않는다). 간헐 실패를 설명하려고 남긴다
-                        before = chunk[max(0, span.start - 12) : span.start]
+                        # 원인 추적용 진단: 경로·탐지 규칙·점수·값 길이·종류와 앞 글의 글자 종류 요약만 남긴다(원문 앞뒤 글·값·값 일부는 적지 않는다)
+                        marks = [
+                            (s.start, s.end)
+                            for c, s in spans
+                            if c is chunk and str(s.kind.value) in HIGH_KINDS
+                        ]
+                        summary = _context_summary(chunk, span.start, marks)
                         problems.append(
-                            f"{case.id}: 본문({stage})에서 {kind}({span.source}, 점수 {span.score:.2f}) 로 탐지된 값이 있다(앞 글: {before!r})"
+                            f"{case.id}: 본문({stage})에서 {kind}({span.source}, 점수 {span.score:.2f}, 길이 {span.end - span.start}) 로 탐지된 값이 있다(앞 글 종류: {summary})"
                         )
                     elif kind == "PERSON":
                         seen_person += 1
