@@ -933,8 +933,12 @@
     "card_kind": null
    },
    "answer": {
-    "contains": [
-     "2027년 11월 30일"
+    "contains": [],
+    "contains_any": [
+     [
+      "2027년 11월 30일",
+      "2027-11-30"
+     ]
     ],
     "not_contains": []
    },
@@ -994,8 +998,12 @@
     "card_kind": null
    },
    "answer": {
-    "contains": [
-     "2026년 12월 15일"
+    "contains": [],
+    "contains_any": [
+     [
+      "2026년 12월 15일",
+      "2026-12-15"
+     ]
     ],
     "not_contains": []
    },
@@ -1055,8 +1063,12 @@
     "card_kind": null
    },
    "answer": {
-    "contains": [
-     "2026년 11월 11일"
+    "contains": [],
+    "contains_any": [
+     [
+      "2026년 11월 11일",
+      "2026-11-11"
+     ]
     ],
     "not_contains": []
    },

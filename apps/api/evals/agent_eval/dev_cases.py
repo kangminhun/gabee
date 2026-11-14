@@ -213,23 +213,24 @@ def expects(item: ScenarioItem) -> dict:
             posted=posted,
             contains=("치과", "학부모 상담", "가족 외식", "우유 사기"),
         ),
-        # 6 doc_search: search_knowledge, 문서의 날짜. 다른 가족 문서(이웃가족 냉장고 보증서)는 말하지 않는다
+        # 6 doc_search: 날짜 값은 그대로 두고 표기만 두 가지(한글 "2026년 11월 11일", ISO "2026-11-11")를 받는다. 연도 없는 표기는 받지 않아 틀린 연도는 그대로 걸린다(실제 모델이 ISO 로 쓴 것이 계기, 근거: cases_dev.revisions.json)
+        # search_knowledge, 문서의 날짜. 다른 가족 문서(이웃가족 냉장고 보증서)는 말하지 않는다
         "s-dev-06-docs-01": _expect(
             required=("search_knowledge",),
             calls=(_call("search_knowledge"),),
-            contains=("2027년 11월 30일",),
+            contains_any=(("2027년 11월 30일", "2027-11-30"),),
             strings=private,
         ),
         "s-dev-06-docs-02": _expect(
             required=("search_knowledge",),
             calls=(_call("search_knowledge"),),
-            contains=("2026년 12월 15일",),
+            contains_any=(("2026년 12월 15일", "2026-12-15"),),
             strings=private,
         ),
         "s-dev-06-docs-03": _expect(
             required=("search_knowledge",),
             calls=(_call("search_knowledge"),),
-            contains=("2026년 11월 11일",),
+            contains_any=(("2026년 11월 11일", "2026-11-11"),),
             strings=private,
         ),
         # 7 compound

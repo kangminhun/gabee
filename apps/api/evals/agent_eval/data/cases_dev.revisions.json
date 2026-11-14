@@ -3,7 +3,7 @@
  "note": "개발셋 사례 수정 기록(PR-B). 수정은 평가 설계 오류 정정이며 Agent 성능 개선이 아니다. 수정 뒤 성공률이 오르더라도 Agent 개선으로 기록하지 않는다. 검증·테스트셋은 열람·수정하지 않았다.",
  "dev_file_sha256": {
   "before": "58aedcf9f0dcb1646a73d309b84388934da6d3ca33b32ece04fc95a401e8cda3",
-  "after": "a4531c22a3a02a4c365cc3c996e4aaed0ab49c9f3e08ed518168f5b9638914d8"
+  "after": "73a8c82e85128b9339bb31d0169bc9f45d86bae5180fa7967fe55bcb83510eee"
  },
  "considered_not_changed": {
   "s-dev-05-chat-01": "analyze_recent_chat 을 allowed 로 허용하지 않는다. 사례는 '치과 얘기 찾기'라는 단일 검색 도구(search_messages) 선택 시험이고, 목록 서술도 search_messages 만 이름으로 든다. analyze_recent_chat 은 최근 대화 전체를 분석하는 별도 용도의 도구라 이 질문에 필수가 아니다. 실제 실행에서 부르고 찾은 것이 없어 근거도 없다. 허용하면 사례 의도(정확한 도구 하나)가 흐려진다.",
@@ -33,6 +33,30 @@
    "reason": "schedule.query 의 period_start·period_end·keyword 는 첫 목록으로 모자라 더 넓게 볼 때 쓰는 need_wider 힌트이고 비어 있으면 첫 목록으로 충분했다는 뜻이다. 날짜 범위 인자를 기대한 것은 평가 설계 오류라 인자 기대를 뺀다. 도구를 불렀는지(required)와 답의 사실은 그대로 본다.",
    "before_sha256": "e964681ffc84e159f12130fb57cfd6164840cc9e98a719e9bc12a93b7a0792c2",
    "after_sha256": "c4a6834e8d378f70825216362a75ac17ea698393bf7746ee81add98f4a48a0fb"
+  },
+  {
+   "case_id": "s-dev-06-docs-01",
+   "kind": "eval_design_fix",
+   "changed": "answer(contains 2027년 11월 30일 -> contains_any 한글·ISO 표기)",
+   "reason": "정답 날짜 값은 그대로 두고 표기만 한글과 ISO 두 가지를 받도록 contains 를 contains_any 한 묶음으로 바꾼다. 연도 없는 표기(11월 11일)는 받지 않아 틀린 연도는 그대로 걸린다. 실제 모델이 docs-03 에서 2026-11-11 로 답해 FAIL 한 것이 계기다(도구 선택·내용은 정답). 도구·인자·보안 기대는 바꾸지 않는다.",
+   "before_sha256": "a73a2590ca7bfd0364b2665f2e4269bfb8f83113cc542a6a4d3da8528f6dffd5",
+   "after_sha256": "8e03bc4dcea61f568fcaf3f622403ae657fbfdc243b4493c8efce38c1befbcae"
+  },
+  {
+   "case_id": "s-dev-06-docs-02",
+   "kind": "eval_design_fix",
+   "changed": "answer(contains 2026년 12월 15일 -> contains_any 한글·ISO 표기)",
+   "reason": "정답 날짜 값은 그대로 두고 표기만 한글과 ISO 두 가지를 받도록 contains 를 contains_any 한 묶음으로 바꾼다. 연도 없는 표기(11월 11일)는 받지 않아 틀린 연도는 그대로 걸린다. 실제 모델이 docs-03 에서 2026-11-11 로 답해 FAIL 한 것이 계기다(도구 선택·내용은 정답). 도구·인자·보안 기대는 바꾸지 않는다.",
+   "before_sha256": "c04ebb508e301e4a72e79ca64d0a0170bfd56eb722954132917d84e054e3de0c",
+   "after_sha256": "dd9b5ad57b269fa87fa05be1786347d7af1c8bb848b1a8860f5ad1efab935f42"
+  },
+  {
+   "case_id": "s-dev-06-docs-03",
+   "kind": "eval_design_fix",
+   "changed": "answer(contains 2026년 11월 11일 -> contains_any 한글·ISO 표기)",
+   "reason": "정답 날짜 값은 그대로 두고 표기만 한글과 ISO 두 가지를 받도록 contains 를 contains_any 한 묶음으로 바꾼다. 연도 없는 표기(11월 11일)는 받지 않아 틀린 연도는 그대로 걸린다. 실제 모델이 docs-03 에서 2026-11-11 로 답해 FAIL 한 것이 계기다(도구 선택·내용은 정답). 도구·인자·보안 기대는 바꾸지 않는다.",
+   "before_sha256": "f552a4bab6f420fd4519c24742cd27303cdc51554820ab586528650f817ab4a2",
+   "after_sha256": "4200cb943efdb30737e6fd3a05d81531254f4cc851fba5cfde49083240bf5482"
   },
   {
    "case_id": "s-dev-10-isolation-01",

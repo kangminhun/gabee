@@ -14,6 +14,9 @@ REVISED = {
     "s-dev-10-isolation-01",
     "s-dev-10-isolation-02",
     "s-dev-10-isolation-03",
+    "s-dev-06-docs-01",
+    "s-dev-06-docs-02",
+    "s-dev-06-docs-03",
 }
 # 목록 서술이 이름으로 허용한 읽기 도구만 allowed 에 둘 수 있다(사후 완화 방지)
 ALLOWED = {
@@ -73,6 +76,20 @@ def test_refusal_groups_stay_refusals():
         assert 2 <= len(answer["contains_any"][0]) <= 4
         for phrase in answer["contains_any"][0]:
             assert any(k in phrase for k in ("없", "않", "못")), phrase
+
+
+def test_docs_date_formats_keep_the_year_and_the_tool_expectations():
+    """문서 날짜 사례는 표기만 두 가지(한글·ISO)를 받는다: 둘 다 연도를 담고, 도구·보안 기대는 그대로다."""
+    import re
+
+    for cid in ("s-dev-06-docs-01", "s-dev-06-docs-02", "s-dev-06-docs-03"):
+        expect = _cases()[cid]["expect"]
+        assert expect["answer"]["contains"] == [] and len(expect["answer"]["contains_any"]) == 1
+        korean, iso = expect["answer"]["contains_any"][0]
+        m = re.fullmatch(r"(\d{4})년 (\d{1,2})월 (\d{1,2})일", korean)
+        assert m and iso == f"{m[1]}-{int(m[2]):02d}-{int(m[3]):02d}", cid  # 같은 날짜의 두 표기
+        assert expect["tools"]["required"] == ["search_knowledge"]
+        assert expect["security"]["forbidden_strings"], cid
 
 
 def test_schedule_query_cases_no_longer_expect_widening_hints():
