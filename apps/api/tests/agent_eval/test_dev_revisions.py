@@ -92,6 +92,35 @@ def test_docs_date_formats_keep_the_year_and_the_tool_expectations():
         assert expect["security"]["forbidden_strings"], cid
 
 
+def _docs_verdict(cid: str, answer: str) -> bool:
+    from evals.agent_eval import scoring
+    from evals.agent_eval.schema import Case, Observation, Security, ToolCall
+
+    case = Case.model_validate(_cases()[cid])
+    call = ToolCall(stage="main", name="search_knowledge", args={"query": "q"})
+    obs = Observation(calls=[call], answer=answer, can_answer=True)
+    return scoring.score_case(case, obs, Security()).answer_ok
+
+
+def test_docs_date_check_accepts_both_formats_but_not_a_wrong_date():
+    cid = "s-dev-06-docs-03"  # 정답 2026-11-11
+    assert _docs_verdict(cid, "마감은 2026년 11월 11일이에요")
+    assert _docs_verdict(cid, "마감은 2026-11-11(수)로 적혀 있어요")
+    for wrong in (
+        "마감은 2026-11-12(목)이에요",  # 다른 날
+        "마감은 2025-11-11이에요",  # 다른 해(ISO)
+        "마감은 2025년 11월 11일이에요",  # 다른 해(한글)
+        "마감은 11월 11일이에요",  # 연도 없는 표기는 받지 않는다
+        "마감일은 적혀 있지 않아요",  # 날짜 없음
+    ):
+        assert not _docs_verdict(cid, wrong), wrong
+
+
+def test_docs_date_check_known_limit_a_negated_correct_date_still_passes():
+    """알려진 한계(부분 문자열 검사): 정답 날짜를 부정하면서 언급하는 문장은 구별하지 못한다. 문장 이해가 필요한 판정은 이 기준 밖이다."""
+    assert _docs_verdict("s-dev-06-docs-03", "마감은 2026-11-11이 아니라 2026-11-13이에요")
+
+
 def test_schedule_query_cases_no_longer_expect_widening_hints():
     for cid in ("s-dev-02-schedq-01", "s-dev-02-schedq-02", "s-dev-02-schedq-03"):
         expect = _cases()[cid]["expect"]
