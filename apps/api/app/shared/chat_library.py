@@ -91,7 +91,8 @@ def registered_ids(db: Session, group_id: str, attachment_ids: list[str]) -> set
 
 def registered_state(db: Session, group_id: str, attachment_id: str) -> bool | None:
     """문서함 등록 여부를 세 갈래로: True(등록됨) / False(등록 안 됨) / None(확인하지 못함). 막는 방향 결정(fail-closed)에 쓴다:
-    `is_registered` 는 못 확인하면 False 라 "문서가 아니다"로 읽힐 수 있어, 일반 사진 확정 같은 곳에는 쓰지 않는다."""
+    `is_registered` 는 못 확인하면 False 라 "문서가 아니다"로 읽힐 수 있어, 일반 사진 확정 같은 곳에는 쓰지 않는다.
+    주의: 실패하면 세션을 `rollback` 한다 — 호출한 쪽에 커밋 전 쓰기가 없을 때만 부른다."""
     if _is_registered is None:
         return None
     try:
@@ -137,7 +138,7 @@ def photo_posted(group_id: str, user_id: str, attachment_id: str, data: bytes) -
 
 
 # (group_id, attachment_id, status, error) → 사진 판별 상태 기록(family_chat 이 시작할 때 등록한다). status 는 document|unsure|failed 만(일반 사진 확정은 자동으로 하지 않는다)
-CheckRecorder = Callable[[str, str, str, str | None], None]
+CheckRecorder = Callable[[str, str, str, str | None], bool | None]
 _check_recorder: CheckRecorder | None = None
 
 
@@ -147,14 +148,17 @@ def register_check_recorder(fn: CheckRecorder) -> None:
     _check_recorder = fn
 
 
-def photo_judged(group_id: str, attachment_id: str, status: str, error: str | None = None) -> None:
-    """자동 판별이 끝났을 때 부른다. 못 적어도 던지지 않는다: 줄이 `pending` 으로 남아 사진은 타임라인에 나오지 않는다(안전한 쪽)."""
+def photo_judged(group_id: str, attachment_id: str, status: str, error: str | None = None) -> bool:
+    """자동 판별이 끝났을 때 부른다. 못 적어도 던지지 않는다: 줄이 `pending` 으로 남아 사진은 타임라인에 나오지 않는다(안전한 쪽).
+    돌려주는 값은 "문서함에 등록해도 되는가": 업로더가 이미 일반 사진(`photo`)으로 확인한 사진이면 False(등록하면 타임라인과 문서함 양쪽에
+    있게 된다), 그 밖에는 True(못 적었을 때도 True: 문서는 숨기는 방향이라 기존 동작을 유지한다)."""
     if _check_recorder is None:
-        return
+        return True
     try:
-        _check_recorder(group_id, attachment_id, status, error)
+        return _check_recorder(group_id, attachment_id, status, error) is not False
     except Exception as exc:  # noqa: BLE001  판별 스레드를 깨면 안 된다(종류만 기록)
         logger.warning("chat library photo check record failed error=%s", type(exc).__name__)
+        return True
 
 
 def attachment_removed(db: Session, group_id: str, attachment_id: str) -> None:

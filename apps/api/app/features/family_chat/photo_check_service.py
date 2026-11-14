@@ -135,10 +135,14 @@ def library_state(db: Session, user: User, group_id: str, attachment_id: str) ->
     return LibraryStateOut(state="registered" if registered else "not_registered")
 
 
-def record_auto_result(group_id: str, attachment_id: str, status: str, error: str | None) -> None:
-    """자동 판별 결과를 적는다(판별 스레드에서 부르므로 자기 세션을 연다). 이미 정해진 줄은 바꾸지 않는다."""
+def record_auto_result(group_id: str, attachment_id: str, status: str, error: str | None) -> bool:
+    """자동 판별 결과를 적는다(판별 스레드에서 부르므로 자기 세션을 연다). 이미 정해진 줄은 바꾸지 않는다.
+    돌려주는 값: 문서함에 등록해도 되는가. 업로더가 이미 `photo` 로 확인한 줄이면 False(자동 결과는 그 확인을 바꾸지 못하므로
+    문서함 등록도 하지 않는다)."""
     with SessionLocal() as db:
         checks.record_auto(db, group_id, attachment_id, status, error)
+        row = checks.get(db, group_id, attachment_id)
+        return not (row is not None and row.status == checks.PHOTO)
 
 
 def mark_document(

@@ -153,11 +153,19 @@ def test_list_excludes_one_to_one_deleted_and_other_group_photos(client, family,
     direct = _send(client, a, room_id=room["id"])
     family_att = _send(client, a)
     gone = client.post(PHOTOS, files={"file": ("a.jpg", _jpeg(), "image/jpeg")}, headers=a).json()
+    with (
+        SessionLocal() as db
+    ):  # 1:1 방 사진에 (있어서는 안 되는) 판별 줄이 있어도 목록에는 나오지 않는다(방 종류를 목록 쪽에서도 거른다)
+        db.add(
+            ChatPhotoCheck(
+                attachment_id=direct, group_id=_gid(client, a), status="unsure", source="auto"
+            )
+        )
+        db.commit()
     _set(family_att, "unsure")
     _set(gone["attachment"]["id"], "unsure")
     client.delete(f"{MSG}/{gone['id']}", headers=a)
     assert [i["attachment_id"] for i in _mine(client, a).json()["items"]] == [family_att]
-    assert direct  # 1:1 방 사진은 판별 줄 자체가 없다
     assert _mine(client, other_family).json() == {
         "items": [],
         "needs_review_count": 0,
@@ -410,7 +418,8 @@ def test_confirmation_loses_to_a_document_result_that_lands_between_read_and_upd
         state = {"raced": False}
 
         def racing_execute(stmt, *args, **kwargs):
-            if not state["raced"] and "UPDATE" in str(stmt).upper():
+            # `SELECT ... FOR UPDATE` 에도 "UPDATE" 가 들어 있어 문자열만 보면 읽기 전에 끼어든다: 실제 UPDATE 문(표 이름)만 본다
+            if not state["raced"] and "UPDATE CHAT_PHOTO_CHECKS" in str(stmt).upper():
                 state["raced"] = True
                 with SessionLocal() as other:  # 읽은 뒤·쓰기 전에 자동 판별이 문서로 바꾼다
                     assert checks.record_auto(other, gid, att, "document") is True
