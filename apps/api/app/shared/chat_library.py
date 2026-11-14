@@ -89,6 +89,22 @@ def registered_ids(db: Session, group_id: str, attachment_ids: list[str]) -> set
         return set()
 
 
+def registered_state(db: Session, group_id: str, attachment_id: str) -> bool | None:
+    """문서함 등록 여부를 세 갈래로: True(등록됨) / False(등록 안 됨) / None(확인하지 못함). 막는 방향 결정(fail-closed)에 쓴다:
+    `is_registered` 는 못 확인하면 False 라 "문서가 아니다"로 읽힐 수 있어, 일반 사진 확정 같은 곳에는 쓰지 않는다."""
+    if _is_registered is None:
+        return None
+    try:
+        return bool(_is_registered(db, group_id, attachment_id))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("chat library registered check failed error=%s", type(exc).__name__)
+        try:
+            db.rollback()  # 실패한 조회가 세션을 망가뜨린 채 남지 않게
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+
 def is_registered(db: Session, group_id: str, attachment_id: str) -> bool:
     """채팅 첨부가 이미 문서함에 등록돼 있는지. 확인 함수가 없거나 확인하지 못하면 아직 아닌 것으로 본다(다시 시도해도 한 번만 등록된다)."""
     if _is_registered is None:
