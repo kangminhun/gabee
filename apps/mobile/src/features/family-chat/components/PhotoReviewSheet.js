@@ -89,7 +89,7 @@ export default function PhotoReviewSheet({ item, acknowledged, busy, docState = 
                   disabled={locked}
                   testID="photo-review-document"
                 />
-                <Button label={LATER_LABEL} variant="ghost" onPress={onClose} disabled={busy != null} testID="photo-review-later" />
+                <Button label={LATER_LABEL} variant="ghost" onPress={onClose} disabled={locked} testID="photo-review-later" />
               </View>
             </ScrollView>
           ) : null}
@@ -106,7 +106,7 @@ const styles = StyleSheet.create({
   content: { padding: spacing.lg, gap: spacing.md },
   previewRow: { alignItems: "center" },
   preview: { width: "100%", aspectRatio: 1, maxHeight: 280, borderRadius: radius.card },
-  badge: { position: "absolute", top: spacing.sm, left: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: colors.honeySoft },
+  badge: { position: "absolute", top: spacing.sm, left: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.pill, backgroundColor: colors.honeySoft },
   badgeText: { ...font.tab, color: colors.text },
   title: { ...font.cardTitle, color: colors.text },
   body: { ...font.body, color: colors.textSub },

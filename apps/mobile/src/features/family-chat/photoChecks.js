@@ -16,7 +16,7 @@ export const LATER_LABEL = "나중에";
 export const CONFIRMED_NOTICE = "일반 사진으로 확인했어요";
 
 export const DOC_SAVE_HINT = "문서나 서류가 찍힌 사진이면 '문서로 저장'을 눌러 가족 문서함에 넣어 주세요. 문서 사진은 타임라인에 나오지 않아요.";
-export const DOC_NOT_REGISTERED = "아직 문서함에 없어요. 다시 저장해 주세요";
+export const DOC_NOT_REGISTERED = "아직 문서함에서 확인되지 않았어요. 조금 뒤에 다시 저장해 주세요"; // 등록이 오래 걸리는 중일 수도 있어 "없다"고 단정하지 않는다
 export const DOC_REGISTERED = "가족 문서함에 저장됐어요";
 export const DOC_CHECKING = "문서함에 저장됐는지 확인하는 중…";
 
@@ -28,6 +28,14 @@ const STATUS_LABEL = { unsure: "확인 필요", failed: "판별 실패", pending
  * @returns {string} 목록·시트에 보일 상태 글자(모르는 상태도 "확인 필요"로 둔다)
  */
 export const statusLabel = (status) => STATUS_LABEL[status] ?? "확인 필요";
+
+/**
+ * 격자 칸의 라벨(눈에 보이는 글자와 접근성 라벨이 같다). 문서함 저장을 시작한 사진은 서버에서는 이미 문서 상태라, 원래 상태 대신 저장 진행을 말한다.
+ * @param {{ status: string }} item
+ * @param {"checking" | "not_registered" | null | undefined} docState
+ * @returns {string}
+ */
+export const cellLabel = (item, docState) => (docState === "not_registered" ? "저장 확인 필요" : docState === "checking" ? "저장 확인 중" : statusLabel(item?.status));
 
 /**
  * 서랍의 진입 행 제목. 개수를 모르거나 0이면 행 자체를 만들지 않으므로(buildDrawerSections) 1 이상일 때만 쓴다.
@@ -149,6 +157,20 @@ export function reviewReducer(state, action) {
     default:
       return state;
   }
+}
+
+/**
+ * 화면이 무엇을 보여 줄지. 보이는 사진을 모두 처리해 목록이 비어도 서버에 더 남은 쪽(next)이 있으면 "없어요"가 아니라 계속 불러오거나(more) 오류와 다시 시도(more_error)를 보인다
+ * — 다음 쪽 조회 실패를 빈 목록(확인할 사진 없음)으로 보이지 않는다.
+ * @param {ReturnType<typeof initialReviewState>} state
+ * @returns {"loading" | "error" | "grid" | "more" | "more_error" | "empty"}
+ */
+export function reviewBodyKind(state) {
+  if (state.status === "loading") return "loading";
+  if (state.status === "error") return "error";
+  if (state.items.length > 0) return "grid";
+  if (state.next != null) return state.error ? "more_error" : "more";
+  return "empty";
 }
 
 /** @param {ReturnType<typeof initialReviewState>} state 다음 쪽을 부를 수 있는가(이전 쪽이 실패해 error 가 남아 있어도 "다시 시도" 버튼으로는 부를 수 있다. 자동으로 계속 부르지 않는 것은 격자가 error 를 보고 막는다) */

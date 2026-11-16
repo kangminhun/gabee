@@ -6,11 +6,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import AuthImage from "@/shared/components/AuthImage";
 import Button from "@/shared/components/Button";
 import IconButton from "@/shared/components/IconButton";
-import { colors, font, spacing } from "@/theme";
+import { colors, font, radius, spacing } from "@/theme";
 
 import { confirmGeneralPhoto, getPhotoLibraryState } from "../api";
 import PhotoReviewSheet from "../components/PhotoReviewSheet";
-import { REVIEW_EMPTY, REVIEW_TITLE, runConfirm, runDocumentSave, statusLabel } from "../photoChecks";
+import { REVIEW_EMPTY, REVIEW_TITLE, cellLabel, reviewBodyKind, runConfirm, runDocumentSave } from "../photoChecks";
 import { saveToLibrary } from "../saveToLibrary";
 import useChatPhotoChecks from "../useChatPhotoChecks";
 
@@ -31,19 +31,33 @@ export default function ChatPhotoReviewScreen() {
   const list = useChatPhotoChecks();
   const [selected, setSelected] = useState(null);
   const [acknowledged, setAcknowledged] = useState(false);
-  const [busy, setBusy] = useState(null); // null | "confirm" | "doc"
-  const [msg, setMsg] = useState({ id: null, text: "" }); // 시트 안 오류·안내(사진 id 에 묶여, 다른 사진의 시트에 잘못 보이지 않는다)
+  const [busyById, setBusyById] = useState({}); // 사진 id 별 처리 중: "confirm" | "doc" (한 사진의 처리 끝이 다른 사진의 표시를 풀지 않게 사진별로 둔다)
+  const [msgs, setMsgs] = useState({}); // 사진 id 별 시트 안 오류·안내(다른 사진의 결과가 지금 보는 사진의 문구를 지우지 않는다)
   const [notice, setNotice] = useState(""); // 화면 위 결과 안내(시트를 닫은 뒤에도 보인다)
   const [docStates, setDocStates] = useState({}); // 사진 id 별 문서함 저장 진행: "checking" | "not_registered"
   const working = useRef(new Set()); // 처리 중인 사진 id: 상태가 반영되기 전에 두 번 눌러도 한 번만 보낸다
   const mounted = useRef(true);
+  const selectedId = selected?.attachment_id ?? null;
+  const busy = selectedId ? (busyById[selectedId] ?? null) : null; // 지금 보는 사진의 처리 중 표시
 
-  useEffect(
-    () => () => {
+  /** 한 사진의 처리 중 표시를 켜고(kind) 끈다(null). */
+  const setBusyFor = (id, kind) =>
+    setBusyById((prev) => (kind == null ? Object.fromEntries(Object.entries(prev).filter(([key]) => key !== id)) : { ...prev, [id]: kind }));
+  /** 한 사진의 시트 문구를 바꾼다(빈 글자면 지운다). */
+  const setMsgFor = (id, text) => setMsgs((prev) => ({ ...prev, [id]: text }));
+
+  useEffect(() => {
+    mounted.current = true; // 개발 중 Fast Refresh·StrictMode 로 효과가 다시 돌아도 false 로 굳지 않게 한다
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
+
+  const kind = reviewBodyKind(list);
+  const { loadMore, loadingMore } = list;
+  useEffect(() => {
+    if (kind === "more" && !loadingMore) loadMore(); // 보이는 사진을 모두 처리했는데 서버에 더 남았으면 이어서 불러온다(실패하면 more_error 로 멈춘다)
+  }, [kind, loadingMore, loadMore]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -57,22 +71,22 @@ export default function ChatPhotoReviewScreen() {
   const open = (item) => {
     setSelected(item);
     setAcknowledged(false);
-    setMsg({ id: null, text: "" });
+    setMsgFor(item.attachment_id, "");
   };
   const close = () => {
-    if (busy != null) return;
+    if (busy != null || docStates[selectedId] === "checking") return; // 처리 중에는 시트의 다른 닫기(덮개·뒤로가기)와 같이 막는다
     setSelected(null);
   };
 
   /** 일반 사진으로 확인한다. 안내를 확인하지 않았거나(확인란 미체크) 이미 처리 중이면 아무 일도 하지 않는다(흐름은 photoChecks.runConfirm). */
   const confirm = async () => {
-    const id = selected?.attachment_id;
+    const id = selectedId;
     if (!id || !acknowledged || busy != null || working.current.has(id)) return;
-    setBusy("confirm");
-    setMsg({ id, text: "" });
+    setBusyFor(id, "confirm");
+    setMsgFor(id, "");
     const out = await runConfirm({ id, acknowledged, busy: null, working: working.current, confirm: confirmGeneralPhoto });
     if (!mounted.current) return;
-    setBusy(null);
+    setBusyFor(id, null);
     if (out.kind === "confirmed") {
       list.remove(id);
       setSelected((cur) => (cur?.attachment_id === id ? null : cur));
@@ -82,16 +96,16 @@ export default function ChatPhotoReviewScreen() {
       setSelected((cur) => (cur?.attachment_id === id ? null : cur));
       setNotice(out.message);
     } else if (out.kind === "failed") {
-      setMsg({ id, text: out.message }); // 일시 오류는 시트를 열어 둔 채 다시 시도할 수 있게 한다
+      setMsgFor(id, out.message); // 일시 오류는 시트를 열어 둔 채 다시 시도할 수 있게 한다
     }
   };
 
   /** 문서로 저장한 뒤 실제로 문서함에 등록됐는지 다시 확인한다(등록을 확인하기 전에는 성공으로 보이지 않는다. 흐름은 photoChecks.runDocumentSave). */
   const saveDocument = async () => {
-    const id = selected?.attachment_id;
+    const id = selectedId;
     if (!id || busy != null || working.current.has(id)) return;
-    setBusy("doc");
-    setMsg({ id, text: "" });
+    setBusyFor(id, "doc");
+    setMsgFor(id, "");
     const out = await runDocumentSave({
       id,
       busy: null,
@@ -101,14 +115,14 @@ export default function ChatPhotoReviewScreen() {
       shouldStop: () => !mounted.current,
       onQueued: () => {
         if (!mounted.current) return;
-        setBusy(null);
+        setBusyFor(id, null);
         setDocStates((prev) => ({ ...prev, [id]: "checking" }));
       },
     });
     if (!mounted.current || out.kind === "stopped") return;
-    setBusy(null);
+    setBusyFor(id, null);
     if (out.kind === "save_failed") {
-      setMsg({ id, text: out.message });
+      setMsgFor(id, out.message);
     } else if (out.kind === "registered") {
       setDocStates((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== id)));
       list.remove(id);
@@ -116,27 +130,34 @@ export default function ChatPhotoReviewScreen() {
       setNotice(out.message);
     } else if (out.kind === "not_registered") {
       setDocStates((prev) => ({ ...prev, [id]: "not_registered" }));
-      setMsg({ id, text: out.message });
+      setMsgFor(id, out.message);
     }
   };
 
   const cell = Math.floor((width - GAP * (COLUMNS - 1)) / COLUMNS);
 
   let body;
-  if (list.status === "loading") {
+  if (kind === "loading" || kind === "more") {
     body = (
       <View style={styles.center}>
         <ActivityIndicator color={colors.accent} accessibilityLabel="불러오는 중" />
       </View>
     );
-  } else if (list.status === "error") {
+  } else if (kind === "error") {
     body = (
       <View style={styles.center}>
         <Text style={styles.emptyText}>{list.error}</Text>
         <Button label="다시 시도" onPress={list.retry} />
       </View>
     );
-  } else if (list.items.length === 0) {
+  } else if (kind === "more_error") {
+    body = (
+      <View style={styles.center}>
+        <Text style={styles.emptyText}>{list.error}</Text>
+        <Button label="다시 시도" onPress={list.loadMore} />
+      </View>
+    );
+  } else if (kind === "empty") {
     body = (
       <View style={styles.center}>
         <Text style={styles.emptyText}>{REVIEW_EMPTY}</Text>
@@ -151,14 +172,17 @@ export default function ChatPhotoReviewScreen() {
         keyExtractor={(it) => it.attachment_id}
         columnWrapperStyle={{ gap: GAP }}
         ItemSeparatorComponent={() => <View style={{ height: GAP }} />}
-        renderItem={({ item }) => (
-          <Pressable onPress={() => open(item)} accessibilityRole="imagebutton" accessibilityLabel={`${statusLabel(item.status)} 사진, 누르면 확인해요`}>
-            <AuthImage path={item.thumb_url} style={{ width: cell, height: cell }} />
-            <View style={styles.label} pointerEvents="none">
-              <Text style={styles.labelText}>{docStates[item.attachment_id] === "not_registered" ? "저장 확인 필요" : statusLabel(item.status)}</Text>
-            </View>
-          </Pressable>
-        )}
+        renderItem={({ item }) => {
+          const label = cellLabel(item, docStates[item.attachment_id]);
+          return (
+            <Pressable onPress={() => open(item)} accessibilityRole="imagebutton" accessibilityLabel={`${label} 사진, 누르면 확인해요`}>
+              <AuthImage path={item.thumb_url} style={{ width: cell, height: cell }} />
+              <View style={styles.label} pointerEvents="none">
+                <Text style={styles.labelText}>{label}</Text>
+              </View>
+            </Pressable>
+          );
+        }}
         onEndReached={() => {
           if (list.hasMore && !list.error) list.loadMore();
         }}
@@ -199,7 +223,7 @@ export default function ChatPhotoReviewScreen() {
         acknowledged={acknowledged}
         busy={busy}
         docState={selected ? (docStates[selected.attachment_id] ?? null) : null}
-        message={selected && msg.id === selected.attachment_id ? msg.text : ""}
+        message={selectedId ? (msgs[selectedId] ?? "") : ""}
         onToggleAck={() => setAcknowledged((v) => !v)}
         onConfirm={confirm}
         onSaveDocument={saveDocument}
@@ -219,7 +243,7 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md, padding: spacing.xxl },
   emptyText: { ...font.body, color: colors.textSub, textAlign: "center" },
   footer: { alignItems: "center", gap: spacing.sm, padding: spacing.lg },
-  label: { position: "absolute", left: spacing.xs, bottom: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: 999, backgroundColor: colors.honeySoft },
+  label: { position: "absolute", left: spacing.xs, bottom: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.honeySoft },
   labelText: { ...font.tab, color: colors.text },
   notice: { alignSelf: "stretch", alignItems: "center", paddingVertical: spacing.sm, backgroundColor: colors.honeySoft },
   noticeText: { ...font.caption, color: colors.textSub },

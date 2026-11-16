@@ -10,10 +10,12 @@ import {
   SHEET_NOTICE_BODY,
   canConfirm,
   canLoadMoreReview,
+  cellLabel,
   initialReviewState,
   isGoneError,
   photoCheckErrorMessage,
   removeItem,
+  reviewBodyKind,
   reviewReducer,
   reviewRowTitle,
   runConfirm,
@@ -329,7 +331,8 @@ test("runDocumentSave: 등록이 확인돼야만 registered(성공)이고, 저�
 test("runDocumentSave: 끝까지 등록이 안 보이면 not_registered(다시 저장 안내)이고 성공이라고 하지 않는다", async () => {
   const out = await runDocumentSave({ id: "p1", busy: null, working: new Set(), save: async () => ({ ok: true, message: "" }), getState: async () => ({ state: "not_registered" }), ...fast });
   assert.equal(out.kind, "not_registered");
-  assert.match(out.message, /아직 문서함에 없어요/);
+  assert.match(out.message, /확인되지 않았어요/);
+  assert.doesNotMatch(out.message, /저장됐어요|완료/); // 등록이 오래 걸리는 중일 수도 있어 "없다"고도, 성공이라고도 단정하지 않는다
 });
 
 test("runDocumentSave: 화면을 떠나면 stopped, 처리 중이거나 같은 사진이 진행 중이면 부르지 않는다", async () => {
@@ -351,6 +354,41 @@ test("runDocumentSave: 저장이 예외를 던져도 처리 중 표시를 비운
   const working = new Set();
   await assert.rejects(() => runDocumentSave({ id: "p1", busy: null, working, save: async () => Promise.reject(new Error("boom")), getState: async () => ({}), ...fast }));
   assert.equal(working.size, 0);
+});
+
+// ---- 화면 상태(빈 목록 판단·칸 라벨) ----------------------------------------------------------
+
+test("reviewBodyKind: 목록이 비어도 서버에 더 남았으면 '없어요'가 아니다(다음 쪽 조회 실패를 빈 목록으로 보이지 않는다)", () => {
+  const base = initialReviewState();
+  assert.equal(reviewBodyKind({ ...base, status: "loading" }), "loading");
+  assert.equal(reviewBodyKind({ ...base, status: "error", error: "x" }), "error");
+  assert.equal(reviewBodyKind({ ...base, status: "ready", items: [item("a")], next: 5 }), "grid");
+  assert.equal(reviewBodyKind({ ...base, status: "ready", items: [], next: null }), "empty");
+  assert.equal(reviewBodyKind({ ...base, status: "ready", items: [], next: 7 }), "more"); // 이어서 불러온다
+  assert.equal(reviewBodyKind({ ...base, status: "ready", items: [], next: 7, error: "연결" }), "more_error"); // 오류와 다시 시도
+});
+
+test("reviewBodyKind: 다음 쪽이 실패한 뒤 보이는 사진을 모두 처리해도 빈 상태로 떨어지지 않는다(전이 이어 붙이기)", () => {
+  let s = reviewReducer(initialReviewState(), { type: "start", seq: 1 });
+  s = reviewReducer(s, { type: "firstOk", seq: 1, page: page(["a", "b"], 30, 9) });
+  s = reviewReducer(s, { type: "moreStart", seq: 1 });
+  s = reviewReducer(s, { type: "moreFail", seq: 1, error: { status: 503, code: "photo_checks_unavailable" } });
+  s = reviewReducer(s, { type: "removed", id: "a" });
+  s = reviewReducer(s, { type: "removed", id: "b" });
+  assert.equal(s.items.length, 0);
+  assert.equal(reviewBodyKind(s), "more_error");
+  assert.equal(canLoadMoreReview(s), true); // 다시 시도로 이어서 불러올 수 있다
+  s = reviewReducer(s, { type: "moreStart", seq: 1 });
+  s = reviewReducer(s, { type: "moreOk", seq: 1, page: page(["c"], 1, null) });
+  assert.equal(reviewBodyKind(s), "grid");
+});
+
+test("cellLabel: 문서함 저장을 시작한 사진은 원래 상태 대신 저장 진행을 말한다", () => {
+  assert.equal(cellLabel(item("a", "unsure"), null), "확인 필요");
+  assert.equal(cellLabel(item("a", "failed"), undefined), "판별 실패");
+  assert.equal(cellLabel(item("a", "pending"), null), "처리 지연");
+  assert.equal(cellLabel(item("a", "unsure"), "checking"), "저장 확인 중");
+  assert.equal(cellLabel(item("a", "unsure"), "not_registered"), "저장 확인 필요");
 });
 
 // ---- 서랍 진입 행 ----------------------------------------------------------------------------
