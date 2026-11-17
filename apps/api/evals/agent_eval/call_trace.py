@@ -184,13 +184,18 @@ class CallTracer:
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """호출 줄들의 집계: 역할별 호출 수, stop_reason 별 수, 길이 상한에 걸린 호출, 도구 오류, 탭 Agent 가 못 답한 수."""
     ok_rows = [r for r in rows if "trace_error" not in r]
+    answered = [r for r in ok_rows if r.get("ok") and "stop_reason" in r]  # 응답을 받은 호출
     results = [t for r in ok_rows for t in r.get("tool_results", [])]
     return {
         "calls": len(rows),
         "calls_by_role": dict(sorted(Counter(r.get("role") for r in ok_rows).items())),
-        "stop_reasons": dict(sorted(Counter(str(r.get("stop_reason")) for r in ok_rows).items())),
-        "max_tokens_hits": sum(1 for r in ok_rows if r.get("stop_reason") == "max_tokens"),
-        "calls_without_text": sum(1 for r in ok_rows if r.get("ok") and not r.get("text_chars")),
+        "stop_reasons": dict(sorted(Counter(str(r.get("stop_reason")) for r in answered).items())),
+        "max_tokens_hits": sum(1 for r in answered if r.get("stop_reason") == "max_tokens"),
+        # 글도 도구 요청도 없는 응답(도구만 요청한 정상 호출은 세지 않는다)
+        "calls_without_text": sum(
+            1 for r in answered if not r.get("text_chars") and not r.get("requested_tools")
+        ),
+        "calls_failed": sum(1 for r in ok_rows if not r.get("ok")),
         "tool_result_errors": sum(1 for t in results if t.get("is_error")),
         "ask_results_cannot_answer": sum(1 for t in results if t.get("can_answer") is False),
         "trace_errors": len(rows) - len(ok_rows),

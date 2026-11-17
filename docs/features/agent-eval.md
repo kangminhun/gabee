@@ -161,7 +161,7 @@
 
 - 호출마다: `call_index`(사례·반복별 호출 순서, `usage.jsonl` 과 같은 순서), `role`(`main`·`family_chat`·`billing`·`analysis`·`structured_other`: 시스템 프롬프트 글로 가른 값), `max_tokens`(요청), `stop_reason`(응답), `tokens_in`·`tokens_out`, `output_blocks`(블록 종류별 개수)·`text_chars`(글이 비었는지), `requested_tools`, 전송이 실패하면 `ok=false`·`error_type`(예외 종류만).
 - 그 호출의 요청에 **처음 실려 온** 도구 결과마다: `tool`·`is_error`·`chars`(길이). `ask_*` 결과는 `can_answer`·`answer_chars`·`truncated_note`(잘림 안내가 붙었는가)·못 답한 사유(`fallback_reason`: 앱의 고정 머리말 "담당 에이전트가 답하지 못했어요: " 뒤의 예외 종류·HTTP 상태만, 120자·스크러버. 다른 글이면 `null`).
-- 집계(`summary`): 역할별 호출 수, `stop_reason` 별 수, `max_tokens_hits`, `calls_without_text`, `tool_result_errors`, `ask_results_cannot_answer`.
+- 집계(`summary`): 역할별 호출 수, `stop_reason` 별 수, `max_tokens_hits`, `calls_without_text`(글도 도구 요청도 없는 응답), `calls_failed`(전송 실패), `tool_result_errors`, `ask_results_cannot_answer`.
 - 저장하지 않는 것: 질문·답·도구 인자·도구 결과 본문·대화·문서·이름·키. 도구 결과 본문 저장 기능은 만들지 않았다. 값을 알 수 없으면 항목을 빼거나 `null` 로 두고(예: 호출을 못 본 도구 id 의 `tool`) 추측하지 않는다. 호출 쪽에는 어떤 오류도 올리지 않는다(`trace_error`).
 - 환경: 합성 DB·네트워크 차단 세션(`runner._session`) 안에서만 모으고, 결과 폴더는 기본 위치(Git 추적 제외)다.
 - **한계**: ① 메인이 한 번만 부르고 소통 Agent 의 답을 그대로 돌려주는(직통 답) 경우 `ask_*` 결과가 실린 요청이 없어 그 결과의 `can_answer` 는 기록에 없다(그때는 답할 수 있었다는 뜻이다). ② `role` 은 본문 글로 가르므로 새 Agent 가 생기면 `main` 으로 떨어질 수 있다. ③ 도구 결과 내용·모델이 실제로 쓴 글은 기록하지 않아 "왜 그렇게 답했는가"는 알 수 없다. ④ `stop_reason=max_tokens` 이고 `text_chars=0` 이면 길이 상한에 걸리고도 글이 없었다는 뜻이지만, 모델이 어떤 블록을 만들었는지는 종류별 개수만 안다.

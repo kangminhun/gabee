@@ -113,6 +113,22 @@ def test_requested_tools_and_call_order_are_kept():
     assert [r["call_index"] for r in t.rows] == [0, 1] and t.rows[0]["repeat"] == 2
 
 
+def test_the_summary_counts_only_empty_replies_not_tool_only_calls_or_failures():
+    t = CallTracer("c1", 0)
+    t.observe(body(), reply([tool_use("a", "list_todos")], "tool_use"))  # 도구만 요청한 정상 호출
+    t.observe(body(), reply([text("끝")]))  # 글이 있는 호출
+    t.observe(body(), reply([], "max_tokens"))  # 글도 도구 요청도 없는 응답
+    t.observe(body(), None, ConnectionError("x"))  # 전송 실패
+    s = call_trace.summarize(t.rows)
+    assert s["calls_without_text"] == 1 and s["calls_failed"] == 1 and s["calls"] == 4
+    assert s["stop_reasons"] == {
+        "end_turn": 1,
+        "max_tokens": 1,
+        "tool_use": 1,
+    }  # 실패 호출은 빠진다
+    assert s["max_tokens_hits"] == 1
+
+
 # ---------- 도구 결과 상태 / can_answer / fallback ----------
 def ask_content(answer, can_answer):
     return json.dumps({"answer": answer, "can_answer": can_answer}, ensure_ascii=False)
