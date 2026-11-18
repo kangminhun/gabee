@@ -1,7 +1,7 @@
 """family memory consent
 
 Revision ID: f5b1c8d4e2a7
-Revises: a3e92b6d1f48
+Revises: 9c4e7a2b1d63
 Create Date: 2026-11-18 10:00:00.000000
 
 AI 추억 분석의 동의·설정 표 세 개를 새로 만든다(ADR 0020·0021 PR1, expand: 새 표만 추가한다. 기존 표·열·데이터는 바꾸지 않는다).
@@ -11,7 +11,7 @@ AI 추억 분석의 동의·설정 표 세 개를 새로 만든다(ADR 0020·002
 사진 내용·라벨·임베딩을 담는 열은 없다. 가족·사용자·첨부가 지워지면 따라 지운다(ON DELETE CASCADE, `updated_by` 만 SET NULL).
 DB CHECK 는 두지 않는다(값 검사는 코드).
 
-배포 순서: **이 마이그레이션을 코드보다 먼저 적용한 뒤 코드를 배포한다**(a3e92b6d1f48 이 먼저 적용돼 있어야 한다). 표가 없는 DB 에 새 코드가 먼저 뜨면
+배포 순서: **이 마이그레이션을 코드보다 먼저 적용한 뒤 코드를 배포한다**(9c4e7a2b1d63 이 먼저 적용돼 있어야 한다. 처음에는 a3e92b6d1f48 위에 만들었으나, 같은 부모를 쓰는 9c4e7a2b1d63(admin_alert_log)이 먼저 release/1.3 에 병합돼 멀티 head 가 되어 down_revision 만 옮겼다 — DDL 은 같다). 표가 없는 DB 에 새 코드가 먼저 뜨면
 스키마 점검(shared/schema.py)이 family_memory 기능만 503(schema_not_ready)으로 막고, 가족 나가기·채팅 사진 삭제의 정리 훅은 표가 없으면 건너뛴다(다른 기능은 영향 없다).
 코드 롤백은 이 표들을 남겨 둬도 무해하다(이전 코드는 쓰지 않는다). downgrade 는 표를 지운다(저장된 동의 기록이 사라진다. 되돌릴 때만 의미가 있다).
 """
@@ -24,7 +24,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "f5b1c8d4e2a7"
-down_revision: str | Sequence[str] | None = "a3e92b6d1f48"
+down_revision: str | Sequence[str] | None = "9c4e7a2b1d63"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
