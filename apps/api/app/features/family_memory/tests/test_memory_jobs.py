@@ -384,6 +384,42 @@ def test_withdrawal_blocks_queued_and_running_jobs_immediately(client, family):
     assert _claim("w2") is None and _enqueue(queued).reason == "no_consent"
 
 
+def test_re_consent_after_withdrawal_allows_the_same_photo_to_be_enqueued_again(client, family):
+    """철회로 막힌(canceled) 작업은 재동의 뒤 같은 사진으로 다시 등록된다(횟수 0부터). 재동의 전에는 거절된다."""
+    a, _, _ = family
+    att, _ = _eligible_photo(client, a)
+    _enqueue(att)
+    assert client.put(f"{BASE}/consent", json={"consent": False}, headers=a).status_code == 200
+    assert _job(att).status == "canceled" and _enqueue(att).reason == "no_consent"
+    assert client.put(f"{BASE}/consent", json={"consent": True}, headers=a).status_code == 200
+    r = _enqueue(att)
+    assert r.outcome == "requeued" and r.job_id == _job(att).id
+    row = _job(att)
+    assert (row.status, row.attempts, row.cancel_reason, row.locked_by) == ("queued", 0, None, None)
+    assert _claim("w1") is not None and _count() == 1  # 새 줄이 아니라 같은 줄을 되살린다
+
+
+def test_default_lease_is_300_seconds_so_a_slow_worker_loses_its_job(client, family):
+    """처리 함수는 임대(기본 300초) 안에 끝나야 한다: 넘기면 다른 워커가 되찾고 늦은 워커의 결과는 저장되지 않는다."""
+    assert settings.family_memory_job_lease_seconds == 300
+    a, _, _ = family
+    att, _ = _eligible_photo(client, a)
+    _enqueue(att)
+    t0 = datetime.now(UTC)
+    job = _claim("slow", t0)
+    assert _job(att).lease_until.replace(tzinfo=UTC) == t0 + timedelta(seconds=300)
+    with SessionLocal() as db:  # 임대 직전까지는 아직 이 워커의 것
+        jobs.recover_expired(db, t0 + timedelta(seconds=299))
+        db.commit()
+    assert _job(att).locked_by == "slow"
+    with SessionLocal() as db:
+        jobs.recover_expired(db, t0 + timedelta(seconds=301))
+        db.commit()
+        assert (
+            js.complete(db, job, "slow", save=lambda *a: pytest.fail("저장되면 안 된다")) == "lost"
+        )
+
+
 def test_leaving_the_family_blocks_only_that_members_jobs(client, family):
     a, b, _ = family
     _ready(client, a, a)
