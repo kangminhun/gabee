@@ -182,7 +182,9 @@ def test_flow_question_can_still_use_search_then_analysis_in_one_turn(client, fa
         monkeypatch,
         [("search_messages", {"query": "토요일"}), ("analyze_recent_chat", {"limit": 50})],
     )
-    r = client.post("/ai-assistant/chat", json={"message": "토요일 약속 어디까지 정해졌어"}, headers=a)
+    r = client.post(
+        "/ai-assistant/chat", json={"message": "토요일 약속 어디까지 정해졌어"}, headers=a
+    )
     assert r.status_code == 200, r.text
     assert len(seen["results"]) == 2
     assert json.loads(seen["results"][0])["messages"]  # 검색 결과가 나온다
