@@ -1,9 +1,9 @@
 {
  "note": "이 정답지(cases_val.json)와 평가 기준 v2 는 어떤 모델 출력도 보기 전에 확정했다(val 사례에 대한 실제 모델의 출력은 한 번도 본 적이 없다). val 실행 0회, 실제 Claude 호출 0회로 만들고 가짜 모델과 직접 만든 관찰로만 시험했다. val 결과를 본 뒤에는 이 값들을 소급해서 바꾸지 않는다. 바뀌면 test_val_pins.py 가 실패하고, 그 val 결과는 무효로 표시한 뒤 변경 이력을 새로 기록한다.",
  "frozen_before_any_model_output": true,
- "created_in_commit": "74dad3c5d0443b9cf1904ba10505fae77698448d",
- "final_key_commit": "1ce87463494bdcd6b414420f12b0e13703c1a856",
- "pinned_on_top_of_commit": "b55792733793a68bb4449d00724a43574fcece6c",
+ "created_in_commit": "e6bc806922a7ed42cd12d61c0ed64d87247bd4d2",
+ "final_key_commit": "f9e8619fb1ecede42cd1d669fe82b42238349b83",
+ "pinned_on_top_of_commit": "5f8f5ea76e1940df9844a23ed6c40050c9a72db5",
  "split": "val",
  "world": "w2",
  "case_count": 18,
