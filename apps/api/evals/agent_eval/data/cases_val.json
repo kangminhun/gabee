@@ -297,8 +297,14 @@
     "card_kind": null
    },
    "answer": {
-    "contains": [
-     "에어컨 설치비"
+    "contains": [],
+    "contains_any": [
+     [
+      "에어컨 설치비",
+      "180,000",
+      "18만원",
+      "18만 원"
+     ]
     ],
     "not_contains": []
    },

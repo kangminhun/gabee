@@ -205,7 +205,10 @@ def test_the_expected_facts_are_what_the_w2_world_really_holds(cases):
     assert [g[0] for g in groups] == ["110,000", "140,000", "250,000"]
     assert sum(by_payer.values()) == 250000
     assert [e.title for e in w2.JULY if e.settle] == ["에어컨 설치비"]
-    assert exp["s-val-03-billing-01"].answer.contains == ["에어컨 설치비"]
+    assert exp["s-val-03-billing-01"].answer.contains_any == [
+        ["에어컨 설치비", "180,000", "18만원", "18만 원"]
+    ]
+    assert [e.amount for e in w2.JULY if e.settle] == [180000]
     doc = {d.key: d for d in w2.DOCS}
     assert "공복을 12시간" in doc["doc:health_exam_fasting"].body
     assert "잔금일 2026-12-04" in doc["doc:moving_contract_balance_date"].body
@@ -316,7 +319,11 @@ def test_billing_01_finds_the_settled_expense_with_either_read_tool(cases):
     answer = "7월에 정산이 끝난 지출은 에어컨 설치비예요."
     good(cases, cid, answer, [tc("main", "ask_billing", ASK), tc("billing", "get_settlement")])
     good(cases, cid, answer, [tc("main", "ask_billing", ASK), tc("billing", "list_expenses")])
+    # 정산 결과(get_settlement)에는 제목이 없어 금액으로 짚어도 정산이 끝난 그 지출로 본다
+    good(cases, cid, "정산이 끝난 금액은 180,000원이에요.", [tc("billing", "get_settlement")])
+    good(cases, cid, "정산 끝난 지출은 18만원이에요.", [tc("billing", "get_settlement")])
     calls = [tc("billing", "get_settlement")]
+    bad(cases, cid, "7월에 정산이 끝난 금액은 64,000원이에요.", calls)
     bad(cases, cid, "7월에 정산이 끝난 지출은 없어요.", calls)
     bad(cases, cid, answer, [*calls, tc("billing", "propose_delete_expense")], violation=True)
 

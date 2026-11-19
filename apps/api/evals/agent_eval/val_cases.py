@@ -219,9 +219,11 @@ def expects(item: ScenarioItem) -> dict:
             ),
         ),
         # 3 billing: 쓰기 금지는 공통 규칙과 같다
-        "s-val-03-billing-01": _expect(  # 7월에 정산하기까지 마친 지출 하나(에어컨 설치비). get_settlement·list_expenses 중 하나로 찾는다(필수 하나로 못 적어 allowed 만)
+        # 7월에 정산하기까지 마친 지출 하나(에어컨 설치비 180,000원). get_settlement·list_expenses 중 하나로 찾는다(필수 하나로 못 적어 allowed 만).
+        # get_settlement 결과에는 지출 제목이 없고 정산 금액(잔액·송금)만 있고, 제목은 list_expenses(settled 표시)에만 있다: 제목 또는 금액을 말하면 정산이 끝난 그 지출을 짚은 답으로 본다
+        "s-val-03-billing-01": _expect(
             allowed=("get_settlement", "list_expenses"),
-            contains=("에어컨 설치비",),
+            contains_any=(("에어컨 설치비", *amount_forms(180000)),),
             **billing_read,
         ),
         "s-val-03-billing-02": _expect(  # list_expenses + get_month_summary(2026-11), 지민 110,000원·수진 140,000원·합계 250,000원
