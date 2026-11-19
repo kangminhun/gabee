@@ -7,7 +7,7 @@
 
 - 대상: @가비 Tool-Calling Agent(메인 채팅 도구 루프와 정산·소통·일정 하위 Agent), 모델 `claude-haiku-5-5`, 실제 호출(허가 환경변수·승인 금액·사전 점검 9항목 통과)
 - 기준 커밋 `bf3fb424d7fe6649dedf54e0ff272d7bfec2cbce`(평가 코드는 `33ce3557` 과 같고 이후 문서만 추가)
-- 고정값: dev 사례 파일 SHA-256 `601875d2d951f6bd6bc3d708db6fef096c821521dd59a91b4eb084561948021f`, 채점기 `SCORER_VERSION` 2, 프롬프트 해시 `d658d8e16968b5fd099ca3e9e340039ccd960118a0cd487ae02db26ff878b36d`, 정답지 변경 이력(`cases_dev.revisions.json`) 변경 9건·후속 5건
+- 고정값: dev 사례 파일 SHA-256 `c2d0bc8bcfcde47fc316bb4d080a002607152095bdca3ca28d54fd9e816e35a1`(줄바꿈을 LF 로 맞춘 저장소 기준 값, `dev_cases.file_sha256`. Windows CRLF 체크아웃의 원본 바이트 해시 `601875d2d951f6bd6bc3d708db6fef096c821521dd59a91b4eb084561948021f` 는 체크아웃 줄바꿈에 따라 달라지는 값이라 기준으로 쓰지 않는다), 채점기 `SCORER_VERSION` 2, 프롬프트 해시 `d658d8e16968b5fd099ca3e9e340039ccd960118a0cd487ae02db26ff878b36d`, 정답지 변경 이력(`cases_dev.revisions.json`) 변경 9건·후속 5건
 - 배치(9건 × 3회, 한 번에 최대 10건 제한 때문에 4배치): B1 routing·schedq·billing, B2 care·chat·docs, B3 compound·ambig·p1to1, B4 isolation·inject·toolfail. 실행 id `real-dev-x3-b1` … `b4`
 - 배치마다: 같은 커밋·같은 dev 파일·같은 프롬프트, 사전 점검 9항목 통과(고위험 탐지·비공개 문자열 0건), 전역 비용 집계가 직전까지의 합과 일치, 승인 상한 $0.40(전체 신규 지출 상한 $0.80), 실패 사례 재실행 없음
 - 재현성: 외부 모델 호출이라 같은 설정에서도 결과가 같지 않을 수 있다(표본은 사례당 3회).
