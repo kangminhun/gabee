@@ -174,6 +174,49 @@ def test_a_repeated_recheck_does_not_judge_twice(client, family, calls):
     assert len(calls) == 1 and _events(att) == 1  # 판별도, 횟수도 한 번만
 
 
+def test_concurrent_rechecks_claim_a_failed_photo_exactly_once(client, family, calls):
+    """겹친 요청 여럿이 동시에 와도 맡는 쪽은 하나뿐이고 횟수·이력도 한 번만 늘어난다(조건부 UPDATE)."""
+    import threading
+
+    a, _, _ = family
+    att = _send(client, a)["attachment"]["id"]
+    _fail(client, a, att)
+    gid = _gid(client, a)
+    outcomes: list[str] = []
+    barrier = threading.Barrier(8)
+
+    def worker() -> None:
+        with SessionLocal() as db:
+            barrier.wait()
+            outcomes.append(checks.claim_recheck(db, gid, att, "someone"))
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert outcomes.count("claimed") == 1 and set(outcomes) <= {"claimed", "in_progress"}
+    assert _events(att) == 1 and _row(att).status == "pending"
+
+
+def test_recheck_never_exceeds_the_limit_even_when_requested_repeatedly(client, family, calls):
+    a, _, _ = family
+    att = _send(client, a)["attachment"]["id"]
+    gid = _gid(client, a)
+    claimed = 0
+    for _ in range(checks.RECHECK_MAX * 3):
+        with SessionLocal() as db:  # 판별이 매번 실패로 끝난다고 보고 줄을 failed 로 맞춘다
+            db.execute(
+                update(ChatPhotoCheck)
+                .where(ChatPhotoCheck.attachment_id == att)
+                .values(status="failed", last_error="OcrFailed")
+            )
+            db.commit()
+        with SessionLocal() as db:
+            claimed += checks.claim_recheck(db, gid, att, "someone") == "claimed"
+    assert claimed == checks.RECHECK_MAX and _events(att) == checks.RECHECK_MAX
+
+
 def test_recheck_of_a_fresh_pending_photo_is_not_started(client, family, calls):
     a, _, _ = family
     att = _send(client, a)["attachment"]["id"]  # 방금 올림: 아직 처리 중일 수 있다
