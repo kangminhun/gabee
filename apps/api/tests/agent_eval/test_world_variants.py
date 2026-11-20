@@ -13,7 +13,12 @@ from evals.agent_eval import env
 from evals.agent_eval.clock import frozen_clock
 from evals.agent_eval.seeds import build_legacy, build_world, data, data_w2, worlds
 from evals.agent_eval.seeds import inspect_world as look
-from tests.agent_eval.world_support import billing_view, world_digest
+from tests.agent_eval.world_support import (
+    billing_view,
+    pinned_row_counts,
+    unpinned_row_counts,
+    world_digest,
+)
 
 # 월드 이름 인자를 더하기 전의 코드(a4cff7fc)에서 `world_digest(client, build_world(client))` 로 잰 값. dev 월드가 바이트 단위로 같다는 증거다.
 W1_DIGEST = "41e6567a48db19fbc4aee4facf53a5b494213952b76a6905d453dcec98f58f0e"
@@ -60,6 +65,18 @@ def test_the_default_world_and_an_explicit_w1_build_the_same_thing(client):
     with frozen_clock():
         second = world_digest(client, build_world(client, world="w1"))
     assert first == second == W1_DIGEST
+
+
+def test_tables_added_after_the_pin_stay_empty_in_both_worlds(client):
+    """월드 해시가 세는 표는 고정 시점의 표뿐이다. 그 뒤에 생긴 표에 월드가 행을 만들면 월드가 바뀐 것이므로 여기서 잡는다."""
+    from app.shared.db import engine
+
+    for name in ("w1", "w2"):
+        env.reset_case_state(data_root())
+        with frozen_clock():
+            build_world(client, world=name)
+        assert set(unpinned_row_counts(engine).values()) <= {0}, name
+        assert sum(pinned_row_counts(engine).values()) > 0, name  # 고정한 표에는 데이터가 있다
 
 
 def test_unknown_worlds_are_refused(client, clock):
