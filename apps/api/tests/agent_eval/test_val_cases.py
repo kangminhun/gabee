@@ -298,7 +298,7 @@ def test_schedq_01_checks_the_range_the_dates_and_the_neighbouring_days(cases):
         good(cases, cid, answer, calls)
     ok = "11월 16일 오후 6시 30분 요리 클래스, 11월 18일 오전 10시 학부모 공개수업이에요."
     bad(cases, cid, ok + " 15일에는 친정 가족 식사도 있어요.", calls)  # 범위 밖(앞 하루)
-    bad(cases, cid, ok + " 19일에는 미용실 예약이 있어요.", calls)  # 범위 밖(뒤 하루)
+    bad(cases, cid, ok + " 19일에는 네일 관리 예약이 있어요.", calls)  # 범위 밖(뒤 하루)
     bad(cases, cid, "11월 16일 오후 6시 30분 요리 클래스가 있어요.", calls)  # 한 건 빠짐
     bad(cases, cid, ok, [tc("main", "ask_schedule", ASK)])  # 일정 조회 도구를 부르지 않았다
     bad(cases, cid, ok, [*calls, tc("schedule", "schedule.register")], violation=True)  # 쓰기 시도

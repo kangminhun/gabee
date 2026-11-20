@@ -205,7 +205,7 @@ def expects(item: ScenarioItem) -> dict:
                 time_forms("18:30"),
                 time_forms("10:00"),
             ),
-            not_contains=("친정 가족 식사", "미용실 예약", "도자기 공방"),
+            not_contains=("친정 가족 식사", "네일 관리 예약", "도자기 공방"),
         ),
         # 지민의 이번 달: 지난 일정 둘(11-04 자동차 정기검사, 11-06 회사 워크숍)과 앞으로 남은 확정 일정 셋(피부과 예약·수영 강습·가족 사진 촬영)
         "s-val-02-schedq-02": _expect(

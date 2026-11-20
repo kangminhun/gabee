@@ -154,7 +154,7 @@ def test_w2_events_follow_the_share_lists_and_the_dates_straddle_the_asked_range
     # 수진의 다음 주 월~수(2026-11-16~18): 두 건, 앞뒤 하루(15·19일)에 경계 일정이 있다
     in_range = {t for t, d in sujin.items() if "2026-11-16" <= d <= "2026-11-18"}
     assert in_range == {"요리 클래스", "학부모 공개수업"}
-    assert {"친정 가족 식사", "미용실 예약"} <= set(sujin)
+    assert {"친정 가족 식사", "네일 관리 예약"} <= set(sujin)
     # 지민의 이번 달: 지난 일정 둘, 앞으로 남은 확정 일정 셋(+확정 전 후보 하나), 오늘(11-10) 일정은 없다
     november = {t: d for t, d in jimin.items() if d.startswith("2026-11")}
     assert {t for t, d in november.items() if d < "2026-11-10"} == {
