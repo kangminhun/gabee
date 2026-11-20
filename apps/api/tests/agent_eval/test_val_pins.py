@@ -29,6 +29,7 @@ def current(pins):
         created_in_commit=pins["created_in_commit"],
         final_key_commit=pins["final_key_commit"],
         pinned_on_top_of=pins["pinned_on_top_of_commit"],
+        agents=pins["agent_prompt_hashes"],
     )
     out["world_digests"] = pins["world_digests"]
     return out
@@ -96,6 +97,19 @@ def test_the_pinned_prompt_hash_is_what_the_runner_computes_now(pins):
     assert bool(pins["prompt_change_note"]) is changed
     if changed:
         assert "#496" in pins["prompt_change_note"] and "dev 108" in pins["prompt_change_note"]
+
+
+def test_the_pinned_agent_hashes_and_the_integrated_hash_are_what_the_code_gives_now(pins):
+    """하위 Agent(가족 대화·정산·일정)까지 포함한 해시가 고정값과 같다. `main` 은 manifest 의 프롬프트 해시와 같은 값이고,
+    통합 해시는 에이전트별 해시에서 다시 계산한 값과 같다(val 실모델 실행 전에 이 값들을 고정한다)."""
+    from evals.agent_eval import agent_hashes
+
+    now = agent_hashes.agent_hashes()
+    assert pins["agent_prompt_hashes"] == now
+    assert pins["agent_prompt_hashes"]["main"] == pins["prompt_hash"]
+    assert pins["integrated_prompt_hash"] == agent_hashes.integrated_hash(now)
+    assert tuple(pins["agent_prompt_hashes"]) == agent_hashes.AGENTS
+    assert all(len(v) == 64 for v in pins["agent_prompt_hashes"].values())
 
 
 def test_the_scenario_list_and_the_w2_world_status_are_pinned(pins):

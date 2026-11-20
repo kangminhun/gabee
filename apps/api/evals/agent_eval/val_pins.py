@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import scenarios, scoring, val_cases
+from . import agent_hashes, scenarios, scoring, val_cases
 from .dev_cases import case_sha256, file_sha256
 from .scenarios import DATA_DIR
 
@@ -66,7 +66,12 @@ def _git_head() -> str:
 
 
 def build(
-    *, prompt: str, created_in_commit: str, final_key_commit: str, pinned_on_top_of: str
+    *,
+    prompt: str,
+    created_in_commit: str,
+    final_key_commit: str,
+    pinned_on_top_of: str,
+    agents: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """현재 파일들에서 계산한 고정값. 시험은 `prompt`·커밋 값은 파일의 것을 넘기고 나머지는 현재 파일에서 다시 계산한 것과 비교한다."""
     raw = Path(
@@ -102,6 +107,9 @@ def build(
         "dev_manifest_prompt_hash": DEV_MANIFEST_PROMPT_HASH,
         "prompt_changed_since_dev108": prompt != DEV_MANIFEST_PROMPT_HASH,
         "prompt_change_note": PROMPT_CHANGE_NOTE if prompt != DEV_MANIFEST_PROMPT_HASH else "",
+        # 하위 Agent(가족 대화·정산·일정)까지 포함한 해시. manifest 의 prompt_hash 는 메인만 본다(위 `main` 과 같은 값)
+        "agent_prompt_hashes": agents if agents is not None else agent_hashes.agent_hashes(),
+        "integrated_prompt_hash": agent_hashes.integrated_hash(agents),
         "scenarios": {
             "scenarios_val_file_sha256": _sha_text_lf(DATA_DIR / "scenarios_val.json"),
             "scenario_list_sha256": scenarios.list_hash(lst),
