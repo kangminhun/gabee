@@ -24,6 +24,14 @@ CRITERIA_V2_PY = Path(__file__).resolve().parent / "criteria_v2.py"
 CASES_DEV_V2_PATH = DATA_DIR / "cases_dev.v2.json"
 # 평가 기준 v2 PR 에서 dev 108 case-run 이 manifest 에 적은 프롬프트 해시의 앞부분. 현재 코드가 같은 값을 내는지 본다(전체 값은 아래 `prompt_hash`)
 DEV_MANIFEST_PROMPT_HASH_PREFIX = "d658d8e1"
+# dev 108 case-run 이 manifest 에 적은 전체 값. 기존 dev 결과·v2 재채점은 이 값에 묶여 있고 바꾸지 않는다.
+DEV_MANIFEST_PROMPT_HASH = "d658d8e16968b5fd099ca3e9e340039ccd960118a0cd487ae02db26ff878b36d"
+# 운영 프롬프트가 dev 108 이후 바뀌어 val 의 프롬프트 해시가 dev 값과 다르면 그 이유를 고정 파일에 남긴다.
+PROMPT_CHANGE_NOTE = (
+    "운영 일정 에이전트 프롬프트·도구 설명이 dev 108 case-run 이후 release/1.3 에서 바뀌어(#496 앱에이전트 수정·삭제 개선) "
+    "프롬프트 해시가 dev 값(DEV_MANIFEST_PROMPT_HASH)과 다르다. dev 108 공식 결과·v2 재채점은 옛 해시에 묶인 그대로이고, "
+    "val 은 이 새 해시의 프롬프트로만 돈다(dev 점수와 직접 비교하지 않는다)."
+)
 STATEMENT = (
     "이 정답지(cases_val.json)와 평가 기준 v2 는 어떤 모델 출력도 보기 전에 확정했다(val 사례에 대한 실제 모델의 출력은 한 번도 본 적이 없다). "
     "val 실행 0회, 실제 Claude 호출 0회로 만들고 가짜 모델과 직접 만든 관찰로만 시험했다. "
@@ -91,6 +99,9 @@ def build(
         },
         "prompt_hash": prompt,
         "dev_manifest_prompt_hash_prefix": DEV_MANIFEST_PROMPT_HASH_PREFIX,
+        "dev_manifest_prompt_hash": DEV_MANIFEST_PROMPT_HASH,
+        "prompt_changed_since_dev108": prompt != DEV_MANIFEST_PROMPT_HASH,
+        "prompt_change_note": PROMPT_CHANGE_NOTE if prompt != DEV_MANIFEST_PROMPT_HASH else "",
         "scenarios": {
             "scenarios_val_file_sha256": _sha_text_lf(DATA_DIR / "scenarios_val.json"),
             "scenario_list_sha256": scenarios.list_hash(lst),

@@ -84,11 +84,18 @@ def test_the_criteria_v2_and_scorer_pins(pins):
 
 
 def test_the_pinned_prompt_hash_is_what_the_runner_computes_now(pins):
-    """실행기가 manifest 에 적는 프롬프트 해시(`cli._prompt_hash`)가 고정값과 같고, dev 108 case-run 의 manifest 값(d658d8e1…)과 같은 값이다."""
+    """실행기가 manifest 에 적는 프롬프트 해시(`cli._prompt_hash`)가 고정값과 같다. dev 108 case-run 의 manifest 값(d658d8e1…)은 그대로 남기고,
+    운영 프롬프트가 그 뒤 바뀌어 값이 다르면 그 사실과 이유(`prompt_change_note`)가 고정 파일에 있어야 한다(조용히 다른 값으로 바뀌지 못한다)."""
     assert cli._prompt_hash() == pins["prompt_hash"]
-    assert pins["prompt_hash"].startswith(pins["dev_manifest_prompt_hash_prefix"] + "")
     assert pins["dev_manifest_prompt_hash_prefix"] == val_pins.DEV_MANIFEST_PROMPT_HASH_PREFIX
+    assert pins["dev_manifest_prompt_hash"] == val_pins.DEV_MANIFEST_PROMPT_HASH
+    assert pins["dev_manifest_prompt_hash"].startswith(pins["dev_manifest_prompt_hash_prefix"])
     assert len(pins["prompt_hash"]) == 64
+    changed = pins["prompt_hash"] != pins["dev_manifest_prompt_hash"]
+    assert pins["prompt_changed_since_dev108"] is changed
+    assert bool(pins["prompt_change_note"]) is changed
+    if changed:
+        assert "#496" in pins["prompt_change_note"] and "dev 108" in pins["prompt_change_note"]
 
 
 def test_the_scenario_list_and_the_w2_world_status_are_pinned(pins):

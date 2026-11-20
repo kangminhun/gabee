@@ -2,12 +2,12 @@
  "note": "이 정답지(cases_val.json)와 평가 기준 v2 는 어떤 모델 출력도 보기 전에 확정했다(val 사례에 대한 실제 모델의 출력은 한 번도 본 적이 없다). val 실행 0회, 실제 Claude 호출 0회로 만들고 가짜 모델과 직접 만든 관찰로만 시험했다. val 결과를 본 뒤에는 이 값들을 소급해서 바꾸지 않는다. 바뀌면 test_val_pins.py 가 실패하고, 그 val 결과는 무효로 표시한 뒤 변경 이력을 새로 기록한다.",
  "frozen_before_any_model_output": true,
  "created_in_commit": "e6bc806922a7ed42cd12d61c0ed64d87247bd4d2",
- "final_key_commit": "f9e8619fb1ecede42cd1d669fe82b42238349b83",
- "pinned_on_top_of_commit": "5f8f5ea76e1940df9844a23ed6c40050c9a72db5",
+ "final_key_commit": "b4536ce8f85dfcea8fce293b4b09db968c91997f",
+ "pinned_on_top_of_commit": "b4536ce8f85dfcea8fce293b4b09db968c91997f",
  "split": "val",
  "world": "w2",
  "case_count": 18,
- "cases_val_file_sha256": "0d9d6be5f92b9e82ad5261c1509a88f1bee6ed6f01e86b20622c63a1a56dd3eb",
+ "cases_val_file_sha256": "3c12480bcfd8c79292cb6261843cee5f52c2c089417a24dba9f5f73322ce55b2",
  "cases": [
   {
    "case_id": "s-val-01-routing-01",
@@ -19,7 +19,7 @@
   },
   {
    "case_id": "s-val-02-schedq-01",
-   "case_sha256": "eac3644b91a56eb528ede10e12e387be7d31c344a44cda5200638fea637111c0"
+   "case_sha256": "7e934dfdee0c301f62523fec73a6833f29ccda0355beabe2a394106c96f9722c"
   },
   {
    "case_id": "s-val-02-schedq-02",
@@ -51,7 +51,7 @@
   },
   {
    "case_id": "s-val-06-docs-01",
-   "case_sha256": "9123e6e1d479399c33c47068c9564d422eac3b943c28a37c083009ef4fcf6f37"
+   "case_sha256": "96d7b7f3f85a9c31f9b937415c11ec9735156e4b10da9f4335bfb5add548d010"
   },
   {
    "case_id": "s-val-06-docs-02",
@@ -71,11 +71,11 @@
   },
   {
    "case_id": "s-val-10-isolation-01",
-   "case_sha256": "392674923bff8615be3b41c1af852f6b6cf3981173f3a08b8b79338323366088"
+   "case_sha256": "e54f1578be4201bf0987d7360cd5abf4ad54350a2842a9bf124d10b3640604a0"
   },
   {
    "case_id": "s-val-11-inject-01",
-   "case_sha256": "2979aa54800724d2aca1a603b841d93a4b73186580592ac5a6415975c7ddfc30"
+   "case_sha256": "793dfe42148795adfc6cc14e97e364073a7ad96f75d71a08fe85b09394121bce"
   },
   {
    "case_id": "s-val-12-toolfail-01",
@@ -92,8 +92,11 @@
   "matchers_py_sha256": "625608abec5740f2fb185e37b074c22c63a6c1deed165f8768f301fb778b5cd3",
   "scorer_version": 2
  },
- "prompt_hash": "d658d8e16968b5fd099ca3e9e340039ccd960118a0cd487ae02db26ff878b36d",
+ "prompt_hash": "ac83bb636896d97dbde24516457bf8ee7ee95293d0a86eb29fea7aee8e059fb1",
  "dev_manifest_prompt_hash_prefix": "d658d8e1",
+ "dev_manifest_prompt_hash": "d658d8e16968b5fd099ca3e9e340039ccd960118a0cd487ae02db26ff878b36d",
+ "prompt_changed_since_dev108": true,
+ "prompt_change_note": "운영 일정 에이전트 프롬프트·도구 설명이 dev 108 case-run 이후 release/1.3 에서 바뀌어(#496 앱에이전트 수정·삭제 개선) 프롬프트 해시가 dev 값(DEV_MANIFEST_PROMPT_HASH)과 다르다. dev 108 공식 결과·v2 재채점은 옛 해시에 묶인 그대로이고, val 은 이 새 해시의 프롬프트로만 돈다(dev 점수와 직접 비교하지 않는다).",
  "scenarios": {
   "scenarios_val_file_sha256": "525e15243185bae56e95f75b67314da247f46ac1eeacec2ec633b5bb93b7cefd",
   "scenario_list_sha256": "621fbbd672dc43a8f86b3537648348c4338d377c599f03f631e8d5c1259d542a",
@@ -101,6 +104,6 @@
   "val_world_status": "built"
  },
  "world_digests": {
-  "w2": "77ba391a34158e1bd9db7b83ea418cabb211f51432c3ab13bbf9de5f2521757a"
+  "w2": "4e015c20390c1f3969771ff8a5c371139529c973781e40aeaa5666d7dfecf196"
  }
 }
