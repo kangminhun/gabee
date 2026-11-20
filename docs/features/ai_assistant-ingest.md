@@ -110,6 +110,12 @@ Excel ─▶ converters.xlsx_to_markdown (금액 쉼표·날짜·병합 칸 반�
 - `shared/llm/doc_ai.classify_photo`: 글자가 읽힌 사진만 Claude(haiku, `PHOTO_JUDGE_MODEL`)에게 "문서 사진인가"를 묻는다(도구 호출 형식, 문서·사진 + 확신도). `ai_assistant/library.py` 는 `PHOTO_JUDGE_LLM=true` 일 때만 쓰고, 문서이고 확신 0.7 이상일 때만 등록한다. 결정·평가: `docs/adr/0015-family-room-photo-to-library.md`.
 - 시험: `ingest/tests/test_photo_judge.py`, `shared/llm/tests/test_photo_classify.py`, `ai_assistant/tests/test_chat_library_photos.py`.
 
+## 단계형(E) 판별: OCR + SigLIP2 (스위치 `PHOTO_CLASSIFY_SIGLIP`, 기본 꺼짐)
+- 켜면 `library._judge_photo` 가 OCR 판별 뒤 `ingest/siglip_margin.py` 로 margin(= 문서 문장 6개 logit 최댓값 − 일반 문장 8개 logit 최댓값, `google/siglip2-base-patch16-224`)을 구해 단계형 규칙으로 정한다: OCR 이 문서여도 margin ≤ 1 이면 unsure, OCR 이 문서가 아니어도 margin > 5 이면 document, 나머지는 unsure. photo 는 만들지 않는다(D-13). 값·문장은 공개 데이터 평가(`gabee-classifier-eval/public`, 동결 설정 exp-1)와 같고 바꾸지 않는다.
+- 모델은 **ONNX 이미지 인코더**(비전 타워 + 풀링 헤드, fp32 약 372MB)를 이미 의존성에 있는 `onnxruntime` CPU 로 서버 프로세스 안에서 돌린다(torch 없음, 스레드 `PHOTO_CLASSIFY_THREADS`, 기본 2). 모델 폴더 `PHOTO_CLASSIFY_MODEL_DIR` 에는 `siglip2_vision.onnx` 와 문장 14개의 텍스트 임베딩·`logit_scale`·`logit_bias` 를 담은 `head.json` 이 있어야 한다. 둘 다 `scripts/export_siglip2_onnx.py` 로 같은 체크포인트(`google/siglip2-base-patch16-224`)에서 만들고, 파일은 저장소에 올리지 않는다(`data/models` 와 같이 이미지 빌드 때 넣는다, `SHA256SUMS.json` 으로 무결성 확인). 모델은 처음 사진이 올 때 한 번만 올린다.
+- 모델 폴더가 없거나 파일이 깨졌거나 메모리가 모자라거나 추론이 실패하면 failed(`Siglip…`)로 두고 문서·일반 사진으로 확정하지 않는다(로드 실패는 30초 동안 다시 읽지 않는다). 이 경로는 외부 AI 로 사진을 보내지 않는다. 문서로 판정되면 글자가 적어도 문서함에 남긴다(`keep_photo`).
+- 시험: `ingest/tests/test_siglip_margin.py`, `ai_assistant/tests/test_photo_classify_siglip.py`. 실제 모델이 있으면(`GABEE_TEST_SIGLIP_ONNX_DIR`) 합성 사진 추론 한 건도 돈다.
+
 ## 문서 속 그림 설명 (2026-11-19)
 - PDF: `doc_ai.read_pdf` 가 쪽마다 글을 옮기면서 그림·도표·사진이 있으면 `[그림: …]` 블록(1~3문장, 보이는 글자·값만, 추정 금지)을 붙인다(`FIGURE_RULE`). 사진 OCR(`OCR_SYSTEM`)은 그대로다. `INGEST_LLM_OCR` 이 꺼지면 둘 다 동작하지 않는다.
 - PPTX: `ingest/figures.py` 가 zip·`_rels` 로 슬라이드 그림을 뽑아(150px 미만·15MB 초과 제외, 최대 30장) `doc_ai.describe_figure` 로 설명하고, 변환 결과의 `![…](ImageN)` 자리를 `[그림: …]` 으로 바꾼다. 글자 없는 빈 도형·화살표 흐름도는 `없음` 으로 답하게 해 붙이지 않는다. 설명 못 한 그림은 노트로 알린다. 새 의존성 없음.
