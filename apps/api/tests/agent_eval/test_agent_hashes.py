@@ -16,6 +16,30 @@ def test_the_hashes_are_deterministic_and_main_is_the_manifest_hash():
     assert agent_hashes.integrated_hash(first) == agent_hashes.integrated_hash()
 
 
+def test_the_hashes_do_not_depend_on_the_day_the_prompt_is_built(monkeypatch):
+    """가족 대화·정산 시스템 프롬프트에는 오늘 날짜가 들어 있다. 실제 날짜가 바뀌어도 해시는 같아야 한다(고정 시계로 계산)."""
+    from app.features.billing import agent as billing
+    from app.features.family_chat import agent as family_chat
+    from evals.agent_eval import clock
+
+    seen = {}
+    for name, module in (("family_chat", family_chat), ("billing", billing)):
+        original = module.system_prompt
+
+        def spy(*args, _name=name, _original=original):
+            text = _original(*args)
+            seen[_name] = (clock.is_frozen(), text)
+            return text
+
+        monkeypatch.setattr(module, "system_prompt", spy)
+    agent_hashes.agent_hashes()
+    reference_day = clock.REFERENCE_NOW.date().isoformat()
+    for name in ("family_chat", "billing"):
+        frozen, text = seen[name]
+        assert frozen, f"{name} 프롬프트를 고정 시계 밖에서 만들었다(해시가 날짜마다 바뀐다)"
+        assert reference_day in text, f"{name} 프롬프트의 날짜가 고정 기준일이 아니다"
+
+
 def _changed(monkeypatch, target, name, value):
     before = agent_hashes.agent_hashes()
     monkeypatch.setattr(target, name, value)

@@ -5,7 +5,7 @@
 (예: isolation-02·inject-03 수정은 가족 대화 Agent 프롬프트만 바꾼다). 이 모듈은 하위 Agent 까지 합친 해시를 따로 만든다.
 기존 manifest 해시(`main`)의 계산은 바꾸지 않는다: dev 108 결과가 묶인 값이다.
 
-계산은 DB 없이 한다(도구 명세만 만들고 실행하지 않는다). 날짜·사용자 이름처럼 호출마다 바뀌는 값은 해시에 들어가지 않는다.
+계산은 DB 없이 한다(도구 명세만 만들고 실행하지 않는다). 날짜처럼 호출마다 바뀌는 값은 평가용 고정 시계로 계산해 해시에 영향을 주지 않게 한다(가족 대화·정산 프롬프트에는 오늘 날짜가 들어 있다).
 """
 
 import hashlib
@@ -31,31 +31,35 @@ def agent_hashes() -> dict[str, str]:
     from app.features.schedule.agent import prompts as schedule
 
     from . import cli
+    from .clock import frozen_clock
 
+    # 가족 대화·정산 시스템 프롬프트에는 "오늘은 <날짜>" 가 들어가 있어 날짜가 바뀌면 해시가 바뀐다(실제로 하루 만에 깨졌다).
+    # 평가가 쓰는 고정 시계(`frozen_clock`)로 계산해 날짜와 무관하게 같은 값이 나오게 한다. 위에서 모듈을 먼저 불러 둔 뒤에 시계를 고정해야 그 모듈들에도 적용된다.
     # 쓰기 제안 도구까지 포함해(proposed=[]) 모든 도구의 명세를 본다. 도구 본체(run)는 만들기만 하고 부르지 않는다.
-    out = {
-        "main": cli._prompt_hash(),
-        "family_chat": _sha(
-            {
-                "system": family_chat.system_prompt(),
-                "tools": _specs(family_chat.build_tools(None, "g", None, None)),
-            }
-        ),
-        "billing": _sha(
-            {
-                "system": billing.system_prompt(""),
-                "tools": _specs(billing.build_tools(None, "g", None, [])),
-            }
-        ),
-        # 일정 에이전트는 도구 호출이 아니라 구조화 출력이라, 프롬프트 모듈의 문자열·스키마 상수 전체(대문자 이름)가 곧 프롬프트다
-        "schedule": _sha(
-            {
-                k: v
-                for k, v in vars(schedule).items()
-                if k.isupper() and isinstance(v, (str, dict, list, tuple))
-            }
-        ),
-    }
+    with frozen_clock():
+        out = {
+            "main": cli._prompt_hash(),
+            "family_chat": _sha(
+                {
+                    "system": family_chat.system_prompt(),
+                    "tools": _specs(family_chat.build_tools(None, "g", None, None)),
+                }
+            ),
+            "billing": _sha(
+                {
+                    "system": billing.system_prompt(""),
+                    "tools": _specs(billing.build_tools(None, "g", None, [])),
+                }
+            ),
+            # 일정 에이전트는 도구 호출이 아니라 구조화 출력이라, 프롬프트 모듈의 문자열·스키마 상수 전체(대문자 이름)가 곧 프롬프트다
+            "schedule": _sha(
+                {
+                    k: v
+                    for k, v in vars(schedule).items()
+                    if k.isupper() and isinstance(v, (str, dict, list, tuple))
+                }
+            ),
+        }
     assert tuple(out) == AGENTS
     return out
 
