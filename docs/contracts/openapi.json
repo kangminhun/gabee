@@ -16402,6 +16402,145 @@
         }
       }
     },
+    "/play/photo/recommendations": {
+      "get": {
+        "tags": [
+          "play"
+        ],
+        "summary": "Photo Recommendations",
+        "description": "찰칵! 탐정단 가비 추천(가족 사진 문제 최대 2개 + 흔한 사진 문제, 하루 3개). 구성은 저장하지 않고 가족·사용자·날짜로 정한다.\n실패·한도 같은 경우는 오류 대신 state 로 알린다(AI 가 꺼져 있어도 AI 없는 카드는 나온다, 200).",
+        "operationId": "photo_recommendations_play_photo_recommendations_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayPhotoRecOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/play/photo/recommendations/{rec_id}/image": {
+      "get": {
+        "tags": [
+          "play"
+        ],
+        "summary": "Photo Recommendation Image",
+        "description": "추천 카드의 사진(JPEG). 흔한 사진은 로그인한 구성원 누구나, 가족 사진은 그 가족 구성원만(아니면 404).",
+        "operationId": "photo_recommendation_image_play_photo_recommendations__rec_id__image_get",
+        "parameters": [
+          {
+            "name": "rec_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rec Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/play/draws": {
       "post": {
         "tags": [
@@ -16484,7 +16623,7 @@
           "play"
         ],
         "summary": "Create Photo",
-        "description": "찰칵! 탐정단 문제를 낸다(사진 + 확대 위치 + 선택식 보기).",
+        "description": "찰칵! 탐정단 문제를 낸다(사진 + 확대 위치 + 선택식 보기). 가비 추천 카드로 낼 때는 `rec_id` 만 보내고 질문·보기·정답·확대는 낸 사람이 고친 값을 쓴다.\n오류: 404 `rec_not_found`, 409 `photo_not_available`(사진을 더는 쓸 수 없음), 409 `rec_already_sent`(같은 가족이 14일 안에 보냄).",
         "operationId": "create_photo_play_photos_post",
         "parameters": [
           {
@@ -18082,6 +18221,136 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CandidatesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/family-memory/generation": {
+      "get": {
+        "tags": [
+          "family-memory"
+        ],
+        "summary": "Get Generation",
+        "description": "사용자 요청형 추억 생성의 진행 상태(PR10, 읽기 전용). 입구 가드가 꺼져 있으면(기본) 404.",
+        "operationId": "get_generation_family_memory_generation_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "family-memory"
+        ],
+        "summary": "Post Generation",
+        "description": "\"추억 만들기\" 요청(멱등, PR10): 내 가족의 자격 있는 사진을 작업 큐에 등록하고 준비되면 후보를 새로 계산한다. 몇 번 보내도 중복 분석·중복 후보가 생기지 않는다. 입구 가드가 꺼져 있으면(기본) 404.",
+        "operationId": "post_generation_family_memory_generation_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationOut"
                 }
               }
             }
@@ -19900,6 +20169,16 @@
                 "type": "null"
               }
             ]
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Choice"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -19952,6 +20231,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Draft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Choice"
               },
               {
                 "type": "null"
@@ -21619,15 +21908,41 @@
       "Body_create_photo_play_photos_post": {
         "properties": {
           "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
+            "anyOf": [
+              {
+                "type": "string",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "File",
-            "description": "사진 JPEG/PNG/WebP(8MB 이하)"
+            "description": "사진 JPEG/PNG/WebP(8MB 이하). `rec_id` 가 있으면 비워도 된다"
           },
           "source": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Source",
-            "description": "1 가족 앨범, 2 내 폰"
+            "description": "1 가족 앨범, 2 내 폰. `rec_id` 로 낼 때는 서버가 추천 행 기준(가족 1·흔한 3)으로 정한다"
+          },
+          "rec_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rec Id",
+            "description": "가비 추천 카드 id(\"이 문제로 쓰기\"). 파일 없이 보내면 서버가 그 카드의 사진을 쓴다. 파일도 같이 오면 파일(source 2)로 처리하고 rec_id 는 버린다"
           },
           "zoom": {
             "type": "integer",
@@ -21692,8 +22007,6 @@
         },
         "type": "object",
         "required": [
-          "file",
-          "source",
           "zoom",
           "box_x",
           "box_y",
@@ -22958,6 +23271,50 @@
         ],
         "title": "CheerSuggestionOut",
         "description": "추천 응원 문구 하나."
+      },
+      "Choice": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "edit",
+              "delete",
+              "request_edit",
+              "request_cancel",
+              "register"
+            ],
+            "title": "Kind"
+          },
+          "event_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Event Ids"
+          },
+          "changes": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Changes"
+          },
+          "past": {
+            "type": "boolean",
+            "title": "Past",
+            "default": false
+          },
+          "members": {
+            "type": "boolean",
+            "title": "Members",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "Choice",
+        "description": "수정·삭제 대상이 하나로 정해지지 않아 후보를 보여 주고 되물은 상태. 서버가 사용자별로 10분 기억하고(`choice.take`),\n앱이 돌려보내도 받는다. 답은 후보 안에서만 읽고, 받을 때마다 일정과 소유자를 다시 확인한다."
       },
       "CodeIn": {
         "properties": {
@@ -24288,6 +24645,63 @@
           "hits"
         ],
         "title": "FindOut"
+      },
+      "GenerationOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "needs_consent",
+              "not_enough_photos",
+              "idle",
+              "processing",
+              "ready",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "eligible": {
+            "type": "integer",
+            "title": "Eligible"
+          },
+          "embedded": {
+            "type": "integer",
+            "title": "Embedded"
+          },
+          "processing": {
+            "type": "integer",
+            "title": "Processing"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "candidates": {
+            "type": "integer",
+            "title": "Candidates"
+          },
+          "enqueued": {
+            "type": "integer",
+            "title": "Enqueued"
+          },
+          "capped": {
+            "type": "boolean",
+            "title": "Capped"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "eligible",
+          "embedded",
+          "processing",
+          "failed",
+          "candidates",
+          "enqueued",
+          "capped"
+        ],
+        "title": "GenerationOut",
+        "description": "사용자 요청형 추억 생성의 진행 상태(PR10). 개수만 담고 사진·사용자 정보는 없다."
       },
       "GroupCreate": {
         "properties": {
@@ -27124,6 +27538,14 @@
             "title": "Event Id",
             "default": ""
           },
+          "event_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Event Ids"
+          },
           "changes": {
             "additionalProperties": true,
             "type": "object",
@@ -29063,6 +29485,105 @@
         ],
         "title": "PlayPhotoOut",
         "description": "찰칵! 탐정단(선택식). 풀고 있는 사람의 사진은 확대해서 자른 부분만 나간다."
+      },
+      "PlayPhotoRecItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "month",
+              "event",
+              "content"
+            ],
+            "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "album",
+              "common"
+            ],
+            "title": "Source"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "answer_index": {
+            "type": "integer",
+            "title": "Answer Index"
+          },
+          "box_x": {
+            "type": "number",
+            "title": "Box X"
+          },
+          "box_y": {
+            "type": "number",
+            "title": "Box Y"
+          },
+          "zoom": {
+            "type": "integer",
+            "title": "Zoom"
+          },
+          "image_url": {
+            "type": "string",
+            "title": "Image Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "source",
+          "question",
+          "options",
+          "answer_index",
+          "box_x",
+          "box_y",
+          "zoom",
+          "image_url"
+        ],
+        "title": "PlayPhotoRecItem"
+      },
+      "PlayPhotoRecOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "used_up",
+              "preparing",
+              "cooldown",
+              "failed",
+              "ai_off"
+            ],
+            "title": "State"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlayPhotoRecItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "PlayPhotoRecOut",
+        "description": "찰칵! 탐정단 가비 추천(가족 사진 최대 2개 + 흔한 사진, 하루 3개). state: ok 카드가 있음, used_up 오늘 추천을 다 썼음(또는 한도),\npreparing 다른 가족이 만드는 중, cooldown 방금 불렀음, failed 만들지 못함, ai_off 가족 AI 꺼짐(AI 없는 카드가 있으면 ok)."
       },
       "PlayQuestionOut": {
         "properties": {
