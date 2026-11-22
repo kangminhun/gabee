@@ -126,7 +126,7 @@ def _judge_photo(group_id: str, data: bytes) -> tuple[str, str | None]:
 
 def _judge_staged(ocr_kind: str, data: bytes) -> tuple[str, str | None]:
     """`PHOTO_CLASSIFY_SIGLIP` 가 켜졌을 때의 OCR + SigLIP2 단계형(E) 판별. 상태는 document | unsure | failed(photo 는 없다, D-13).
-    점수를 못 구하면(모델·자식 프로세스 오류·시간 초과) 문서·일반 사진으로 확정하지 않고 failed 다(기존 재검사 규칙을 따른다).
+    점수를 못 구하면(모델 파일·로드·메모리·추론 오류) 문서·일반 사진으로 확정하지 않고 failed 다(기존 재검사 규칙을 따른다).
     외부로 사진을 보내지 않는다(Claude 판별 `PHOTO_JUDGE_LLM` 은 이 경로에서 쓰지 않는다)."""
     try:
         margin = siglip_margin.get_scorer().score(data)
