@@ -20,7 +20,7 @@ CHECK_MARK = {"intent": "check", "check_action": "mark", "reply": "체크할게�
 
 def schedule_script(data: dict, answer: str = "처리했어요") -> dict:
     return {
-        "main": [call("ask_schedule", {"question": "일정 처리해줘"}), say(answer)],
+        "main": [call("ask_schedule", {"question": "11월 20일 치과 일정 처리해줘"}), say(answer)],
         "schedule": [json_reply(data)],
     }
 
