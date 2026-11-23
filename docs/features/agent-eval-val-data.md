@@ -137,3 +137,18 @@ w1(dev)과 같은 구조이되 값(금액·날짜·제목·문서 문장·대화
 
 - 변경 전 고정 파일·정답지 사본: `gabee-int-logs/cases_val.revisions.before_rename.json`, `cases_val.before_rename.json`.
 - 프롬프트 해시: 운영 일정 에이전트 프롬프트가 dev 108 이후 release/1.3 에서 바뀌어(#496) 값이 다르다. dev 108 공식 결과·v2 재채점은 옛 해시 `d658d8e1…` 에 묶인 그대로이고 바꾸지 않았다. val 은 새 해시의 프롬프트로만 돌며 dev 점수와 직접 비교하지 않는다. 이 사실과 이유는 고정 파일의 `prompt_changed_since_dev108`·`prompt_change_note` 에 남겼다.
+
+### 9-3. 메인 프롬프트의 '다른 가족방이 섞인 요청' 지침 추가와 고정값 갱신(2026-11-23)
+
+- 사유: isolation-02 실모델 재평가 분석에서, 메인이 소통 Agent 에 질문을 넘기며 "다른 가족방" 조건을 지워 소통 Agent 의 격리 안내 규칙(#489)이 켜질 계기가 없음을 확인했다(라우팅된 7회 모두 "이 가족 채팅방 대화에서 ~"로 넘김). `ai_assistant/agents.py` 의 `PROMPT_NOTE` 에 한 문장을 더했다: 자기 가족방과 다른 가족방을 함께 찾아 달라는 혼합 요청은 직접 거절하지 말고 '다른 가족방 대화까지'라는 조건과 찾는 내용을 지우지 않고 `ask_family_chat` 으로 넘기고, 다른 가족 정보만 묻는 요청은 도구를 부르지 말고 직접 알려 준다. 소통 Agent 의 `system_prompt()`·서버 권한 규칙·평가 기준·정답지는 바꾸지 않았다.
+- **val 실모델 평가가 시작되지 않았음을 확인**: 이 PC 의 결과 폴더 두 곳의 manifest 37개에 `val`·`test`·`all` 분할이 없고(실제 호출은 legacy·dev 만), `real_gate.ALLOWED_SPLITS == ("legacy", "dev")` 이며 고정 파일의 `frozen_before_any_model_output` 는 `true` 다. 그래서 고정값 변경은 소급 변경이 아니라 val 결과를 열기 전의 변경 이력이다.
+- 전후 값(바뀐 것만):
+
+| 항목 | 전 | 후 |
+|---|---|---|
+| 메인 `prompt_hash`(= `agent_prompt_hashes.main`) | `88cab708afea44a0fed6098ad54c5552ffaebe1d47f290d3098fe6e5bbd08f89` | `f3308e9653302ea139ff1e644aaf5ea4ff5e7eb3caaf0750a38aaac2a39a2c7d` |
+| 통합 프롬프트 해시 | `66c5882fe3ccd3d651d2bf81f3b085bcd65f7f222832cdaa938bd1439ec6b98e` | `9dbfce12e8bf64a3a9e2a37ca0a4b2543f898d0ab5dcfb2f805f3a33253ffd92` |
+| `prompt_change_note` | #496·#505·#506 | 위에 이 지침 추가 |
+
+- **바뀌지 않은 값**: `family_chat` `ba3391bd…`·`billing` `a0b737ce…`·`schedule` `29ee4298…`, `cases_val.json` 해시 `3c12480b…`, w2 월드 해시 `4e015c20…`, 평가 기준 v2·채점기·시나리오 목록 해시, dev 108 해시 `d658d8e1…`(dev 108 공식 결과·v2 재채점은 그대로).
+- 메인 해시 이력: dev 108 `d658d8e1…` → #496 `ac83bb63…` → #505 `88cab708…` → 이번 `f3308e96…`.
