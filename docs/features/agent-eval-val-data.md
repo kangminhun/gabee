@@ -168,3 +168,18 @@ w1(dev)과 같은 구조이되 값(금액·날짜·제목·문서 문장·대화
 
 - **비교 한계**: 2026-11-23 isolation-02 재평가(recheck3, 6/6 통과)는 **예시 문장이 든 프롬프트(메인 `6f7211e6…`)** 로 돌았다. 그 통과는 예시가 질문과 같았던 조건의 결과라서, 이 변경 뒤의 일반 규칙 프롬프트와 직접 비교하지 않는다(별도 일반화 평가가 필요하다: `docs/features/agent-eval-generalization.md`). 기존 결과 폴더·dev 108 결과는 바꾸지 않았다.
 - 바뀌지 않은 값: `family_chat` `ba3391bd…`·`billing` `a0b737ce…`·`schedule` `328f6c44…`, `cases_val.json` 해시, w2 월드 해시, 평가 기준 v2·채점기·시나리오 목록 해시, dev 108 해시.
+
+### 9-5. #522(일정 에이전트 응답 스키마·등록 인식 변경) 반영 재고정(2026-11-23)
+
+- 사유: release/1.4 의 #522(앱 에이전트 응답 스키마 크기 축소·등록 인식 보완)가 일정 에이전트 프롬프트·스키마를 바꾸고 val 고정 파일은 갱신하지 않아, release 에서 	est_val_pins 1건(에이전트 해시)이 실패했다(#516 때와 같은 유형, #523 과는 무관). 현재 코드에서 해시를 다시 계산해 일정·통합 해시만 갱신했다.
+- val 실모델 평가가 시작되지 않았음: 이 PC 의 결과 폴더 두 곳의 manifest 38개는 모두 split 해시가 dev 뿐이고(val·test·legacy 이외 없음), cases.jsonl 에 val·test 분할 행이 0건이며, eal_gate.ALLOWED_SPLITS == ("legacy", "dev"), 고정 파일의 rozen_before_any_model_output 는 	rue 다. 그래서 이 재고정은 val 결과를 열기 전의 변경 이력이다.
+
+| 항목 | 갱신 전 | 갱신 후 |
+|---|---|---|
+| 일정 에이전트 해시(schedule) | 328f6c447c68f71c734c5b1cb93866e23a260a0daa2acc0fb1a7a4d6d407949f | 5c1b0f4a3fe0c8ecbdd4500356bb778a2eb3ab8871a0783f75286fb483b52176 |
+| 통합 프롬프트 해시 |  d57e465cefee5848ec9a490b2aff93445655ef0c5f745286ed2345252640100 | 38067e487c5c0a24a938d618193bb4e5d016299ec8b8db04b4e16f9097f63a2d |
+| pinned_on_top_of_commit | 9b5282f3… | 4c09cafc…(#523 병합 커밋) |
+| prompt_change_note | … #516 | … #516, #522 |
+
+- **바뀌지 않은 값**: 메인 db89f60…(= manifest prompt_hash)·소통 a3391bd…·정산 0b737ce…, cases_val.json 해시, w2 월드 해시, 평가 기준 v2·채점기·시나리오 목록 해시, dev 108 해시 d658d8e1…. 공식 dev·val·test 사례·정답지·채점기·평가 게이트·이전 결과 폴더는 건드리지 않았다.
+- 비교 한계: 일정 해시가 바뀌었으므로 이후 val 은 이 새 해시의 프롬프트로만 돌며, #522 이전 일정 프롬프트로 만든 결과(dev 108 등)와 직접 비교하지 않는다.
