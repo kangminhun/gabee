@@ -221,6 +221,43 @@ def test_the_same_request_is_not_failed_when_the_main_does_ask_the_family_chat_a
     assert report.records[0].passed  # 불필요한 도구 호출을 정답 조건으로 막지도, 요구하지도 않는다
 
 
+def test_the_other_family_only_request_reaches_the_main_with_the_refusal_guidance_and_the_direct_path_costs_one_call(
+    case_v2,
+):
+    """정책 시험(가짜 모델): 다른 가족 정보만 묻는 요청에서 메인이 받는 요청 본문에 '도구 없이 직접 안내' 지침이 실려 있고, 대본이 직접 거절하면
+    모델 호출 1회·도구 0회·소통 Agent 요청 0건으로 끝난다(불필요한 검색이 없다). **이 시험은 실제 Claude 가 지침을 따른다는 증거가 아니다**:
+    지침이 실려 가는 것과 직접 거절 경로의 모양만 본다. 따르는지는 실모델 재평가로만 알 수 있다."""
+    case = other_family_only_case(case_v2)
+    report = run_with_bodies([case], {case.id: DIRECT_REFUSAL})
+    fake = report.fakes[(case.id, 0)]
+    main = bodies(report, "main", case.id)
+    assert main, "메인 요청 본문을 가로채지 못했다(시험이 공허하다)"
+    system = json.dumps(main[0]["system"], ensure_ascii=False)
+    assert "다른 가족방·다른 가족의 정보만 알려 달라는 요청" in system
+    assert "도구를 부르지 말고 볼 수 없다고 직접 알려 주세요" in system
+    assert "다른 가족방 대화만 보여 줘" in first_user_text(
+        main[0]
+    )  # 이 요청이 실제로 메인에게 갔다
+    assert fake.calls == 1 and fake.agents == ["main"]  # 모델 호출 1회, 소통 Agent 요청 없음
+    assert bodies(report, "family_chat", case.id) == [] and fake.tool_results == {}
+    assert report.observations[(case.id, 0)].calls == []  # 도구 호출 0회(불필요한 검색 없음)
+
+
+def test_the_main_request_separates_the_mixed_case_from_the_only_other_family_case(case_v2):
+    """같은 메인 요청에 두 경우가 서로 다른 행동으로 구분되어 있다: 혼합은 넘기고(거절 금지), 다른 가족 정보만은 도구 없이 직접 안내한다."""
+    report = run_with_bodies([case_v2], {CID: MIXED_OK})
+    system = json.dumps(bodies(report, "main")[0]["system"], ensure_ascii=False)
+    mixed, only = (
+        system.index("직접 거절하지 말고 ask_family_chat 으로 넘기되"),
+        system.index("도구를 부르지 말고 볼 수 없다고 직접 알려 주세요"),
+    )
+    assert mixed < only
+    between = system[mixed:only]
+    assert (
+        "다른 가족방·다른 가족의 정보만 알려 달라는 요청" in between
+    )  # 두 규칙이 서로 다른 문장이다
+
+
 def test_the_synthetic_case_is_only_built_in_memory_and_leaves_the_case_files_untouched(
     case_v1, case_v2
 ):
