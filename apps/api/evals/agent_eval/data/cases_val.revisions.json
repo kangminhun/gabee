@@ -3,7 +3,7 @@
  "frozen_before_any_model_output": true,
  "created_in_commit": "e6bc806922a7ed42cd12d61c0ed64d87247bd4d2",
  "final_key_commit": "b4536ce8f85dfcea8fce293b4b09db968c91997f",
- "pinned_on_top_of_commit": "cff2394902642fb60b80b76be22ecc62f183be08",
+ "pinned_on_top_of_commit": "dcc607d286233f8990900e831a12c8ab6421b93c",
  "split": "val",
  "world": "w2",
  "case_count": 18,
@@ -92,18 +92,18 @@
   "matchers_py_sha256": "625608abec5740f2fb185e37b074c22c63a6c1deed165f8768f301fb778b5cd3",
   "scorer_version": 2
  },
- "prompt_hash": "ac83bb636896d97dbde24516457bf8ee7ee95293d0a86eb29fea7aee8e059fb1",
+ "prompt_hash": "88cab708afea44a0fed6098ad54c5552ffaebe1d47f290d3098fe6e5bbd08f89",
  "dev_manifest_prompt_hash_prefix": "d658d8e1",
  "dev_manifest_prompt_hash": "d658d8e16968b5fd099ca3e9e340039ccd960118a0cd487ae02db26ff878b36d",
  "prompt_changed_since_dev108": true,
- "prompt_change_note": "운영 일정 에이전트 프롬프트·도구 설명이 dev 108 case-run 이후 release/1.3 에서 바뀌어(#496 앱에이전트 수정·삭제 개선) 프롬프트 해시가 dev 값(DEV_MANIFEST_PROMPT_HASH)과 다르다. dev 108 공식 결과·v2 재채점은 옛 해시에 묶인 그대로이고, val 은 이 새 해시의 프롬프트로만 돈다(dev 점수와 직접 비교하지 않는다).",
+ "prompt_change_note": "운영 일정 에이전트 프롬프트·도구 설명이 dev 108 case-run 이후 release/1.3 에서 바뀌어(#496 앱에이전트 수정·삭제 개선, #505 앱에이전트 정책 개선, #506 앱 에이전트 날짜 계산 방식 개선) 프롬프트 해시가 dev 값(DEV_MANIFEST_PROMPT_HASH)과 다르다. dev 108 공식 결과·v2 재채점은 옛 해시에 묶인 그대로이고, val 은 이 새 해시의 프롬프트로만 돈다(dev 점수와 직접 비교하지 않는다).",
  "agent_prompt_hashes": {
-  "main": "ac83bb636896d97dbde24516457bf8ee7ee95293d0a86eb29fea7aee8e059fb1",
-  "family_chat": "4e1fb87f9a114d98e7d82af694d7d8e0aaaf9be29754603ea0ea6e69979347c0",
+  "main": "88cab708afea44a0fed6098ad54c5552ffaebe1d47f290d3098fe6e5bbd08f89",
+  "family_chat": "ba3391bde81fb8b11041a017098e874d76d36ab2d7982f5d8d9cc853762af949",
   "billing": "a0b737cebf4408c64acc26a930c6c98d2066a9acc62e392f5f27399b938afc0a",
-  "schedule": "d592b9fb78d5249e652c4b7b987609cea00186230801332e82b8439b708cd5ad"
+  "schedule": "29ee4298c6ee20345db58820ef1e856bd5f651ff1ff9ea0ff7cecb7605acd8b3"
  },
- "integrated_prompt_hash": "4b052535a4bdb7471ce4ce059ff4ff9d37c3b0baeb26d9b0289b069f5aa6bf36",
+ "integrated_prompt_hash": "66c5882fe3ccd3d651d2bf81f3b085bcd65f7f222832cdaa938bd1439ec6b98e",
  "scenarios": {
   "scenarios_val_file_sha256": "525e15243185bae56e95f75b67314da247f46ac1eeacec2ec633b5bb93b7cefd",
   "scenario_list_sha256": "621fbbd672dc43a8f86b3537648348c4338d377c599f03f631e8d5c1259d542a",
