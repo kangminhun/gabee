@@ -111,6 +111,7 @@ def test_delete_asks_first_and_runs_on_confirm(client, setup, fake):
         "habit_ids": [],
         "habit_op": "",
         "amount": 1,
+        "choice_kind": "",
     }
     assert len(_events(client, a)) == 1  # 확인 전에는 지우지 않는다
     calls = len(fake.calls)
@@ -173,23 +174,13 @@ def test_edit_shows_before_and_after_then_applies(client, setup, fake):
     e = _new(client, a, place="강남")
     fake.data = _data("edit", e["id"], start_time="16:00", place="서초")
     body = _say(client, a, "치과 4시로 장소는 서초로 바꿔줘").json()
-    assert body["intent"] == "edit" and body["text"].endswith("'치과' 일정을 이렇게 바꿀까요?")
-    card = body["cards"][0]
-    assert card["type"] == "edit_confirm" and card["data"]["event"]["title"] == "치과"
-    by_label = {c["label"]: c for c in card["data"]["changes"]}
-    assert by_label["시간"] == {"label": "시간", "before": "14:00~15:00", "after": "16:00~17:00"}
-    assert by_label["장소"] == {"label": "장소", "before": "강남", "after": "서초"}
-    assert "날짜" not in by_label  # 바뀌지 않는 항목은 보이지 않는다
-    assert body["pending_action"]["changes"] == {
-        "start_time": "16:00",
-        "end_time": "17:00",  # 시작만 말하면 원래 길이(1시간)를 유지한다
-        "place": "서초",
-    }
-    assert _events(client, a)[0]["start_time"] == "14:00:00"  # 확인 전에는 바꾸지 않는다
-
-    r = _confirm(client, a, body["pending_action"])
-    assert r.status_code == 200, r.text
-    assert r.json()["text"].endswith("'치과' 일정을 바꿨어요.")
+    # 공유 대상을 바꾸지 않는 수정은 카드 없이 바로 처리하고 되돌리기를 안내한다
+    assert body["intent"] == "edit" and body["pending_action"] is None
+    assert "'치과' 일정을 바꿨어요 (" in body["text"]
+    assert (
+        "14:00~15:00 → 16:00~17:00" in body["text"] and "강남 → 서초" in body["text"]
+    )  # 무엇이 바뀌었는지 밝힌다
+    assert body["cards"][0]["type"] == "event_list"
     saved = _events(client, a)[0]
     assert (saved["start_time"], saved["end_time"], saved["place"]) == (
         "16:00:00",
@@ -204,11 +195,7 @@ def test_edit_title_date_and_clear_time(client, setup, fake):
     e = _new(client, a)
     fake.data = _data("edit", e["id"], title="치과 검진", date=_day(5), clear=["time", "bogus"])
     body = _say(client, a, "치과 이름과 날짜 바꾸고 시간은 없애줘").json()
-    by_label = {c["label"]: c for c in body["cards"][0]["data"]["changes"]}
-    assert by_label["제목"]["after"] == "치과 검진"
-    assert by_label["시간"] == {"label": "시간", "before": "14:00~15:00", "after": "시간 없음"}
-    assert by_label["날짜"]["before"] != by_label["날짜"]["after"]
-    assert _confirm(client, a, body["pending_action"]).status_code == 200
+    assert body["pending_action"] is None and "바꿨어요" in body["text"]
     saved = _events(client, a)[0]
     assert saved["title"] == "치과 검진" and saved["start_date"] == _day(5)
     assert saved["start_time"] is None and saved["end_time"] is None
@@ -271,8 +258,7 @@ def test_personal_info_in_edit_is_masked_out_and_restored(client, setup, fake):
     fake.fn = answer
     body = _say(client, a, "치과 이름을 치과 010-1234-5678 로 바꿔줘").json()
     assert "1234-5678" not in fake.calls[0]["prompt"]
-    assert body["pending_action"]["changes"]["title"] == "치과 010-1234-5678"
-    assert _confirm(client, a, body["pending_action"]).status_code == 200
+    assert body["pending_action"] is None and "바꿨어요" in body["text"]
     assert _events(client, a)[0]["title"] == "치과 010-1234-5678"
 
 
@@ -286,13 +272,9 @@ def test_owner_adds_share_target_via_agent(client, setup, fake):
     e = _new(client, a)
     fake.data = _data("edit", e["id"], share_change=True, share_ids=[other])
     body = _say(client, a, "치과 엄마한테도 공유해줘").json()
-    assert body["text"].endswith("'치과' 일정을 이렇게 바꿀까요?")
-    by_label = {c["label"]: c for c in body["cards"][0]["data"]["changes"]}
-    assert by_label["공유"]["before"] == "없음" and by_label["공유"]["after"] != "없음"
-    assert body["pending_action"]["changes"] == {"share_with": [other]}
-    assert _events(client, b) == []  # 확인 전에는 공유하지 않는다
-
-    assert _confirm(client, a, body["pending_action"]).status_code == 200
+    assert (
+        body["pending_action"] is None and "님에게 공유했어요" in body["text"]
+    )  # 정책 #32: 카드 없이 바로
     assert [x["title"] for x in _events(client, b)] == ["치과"]
     assert _events(client, a)[0]["edited_at"] is None  # 공유만 바꾸면 고친 시각을 남기지 않는다
 
@@ -302,12 +284,7 @@ def test_owner_removes_share_target_and_is_warned(client, setup, fake):
     e = _new(client, a, share_with=[other])
     fake.data = _data("edit", e["id"], share_change=True, share_ids=[])
     body = _say(client, a, "치과 공유 풀어줘").json()
-    assert "같이 사라져요" in body["text"]
-    by_label = {c["label"]: c for c in body["cards"][0]["data"]["changes"]}
-    assert by_label["공유"]["before"] != "없음" and by_label["공유"]["after"] == "없음"
-    assert len(_events(client, b)) == 1  # 확인 전에는 지우지 않는다
-
-    assert _confirm(client, a, body["pending_action"]).status_code == 200
+    assert body["pending_action"] is None and "같이 사라졌어요" in body["text"]
     assert _events(client, b) == []
     assert [x["title"] for x in _events(client, a)] == ["치과"]
 
@@ -365,22 +342,7 @@ def _snapshot(client, headers):
     return sorted(_events(client, headers), key=lambda x: x["id"])
 
 
-@pytest.mark.parametrize("channel", ["personal", "family"])
-def test_plain_edit_never_writes_before_the_user_approves(client, setup, fake, channel):
-    """공유 대상을 바꾸지 않는 일반 수정도 카드 → 사용자 승인 → 변경 순서다. 카드가 나온 시점의 DB 는 그대로다."""
-    a, b, _, other, _ = setup
-    e = _new(client, a, place="강남", memo="보험증", share_with=[other])
-    before_a, before_b = _snapshot(client, a), _snapshot(client, b)
-    fake.data = _data("edit", e["id"], title="치과 검진", date=_day(6), place="서초", memo="카드")
-    body = _say_in(client, a, "치과 전부 바꿔줘", channel).json()
-    assert body["pending_action"]["type"] == "edit" and body["cards"][0]["type"] == "edit_confirm"
-    assert "바꿨어요" not in body["text"] and "되돌리" not in body["text"]  # 되돌리기 기능은 없다
-    assert _snapshot(client, a) == before_a and _snapshot(client, b) == before_b
-    # 사용자가 카드를 닫거나 취소하면(앱에서만 처리) 서버에는 아무 요청도 오지 않아 계속 그대로다
-    assert _snapshot(client, a) == before_a
-
-
-def test_approving_changes_only_the_picked_event_and_only_the_requested_fields(client, setup, fake):
+def test_edit_changes_only_the_picked_event_and_only_the_requested_fields(client, setup, fake):
     a, b, _, other, _ = setup
     first = _new(client, a, title="치과", place="강남", memo="첫째", share_with=[other])
     second = _new(
@@ -392,13 +354,13 @@ def test_approving_changes_only_the_picked_event_and_only_the_requested_fields(c
     # 같은 이름이 둘이어도 모델이 하나(둘째)를 고르면 그 일정만, 그리고 시작 시간만 바뀐다
     fake.data = _data("edit", second["id"], start_time="16:00")
     asked = _say(client, a, "치과 4시로 바꿔줘").json()
-    assert asked["pending_action"] is None and "어느 쪽인가요?" in asked["text"]  # 같은 이름이 둘이면 되묻는다
+    assert (
+        asked["pending_action"] is None and "어느 쪽인가요?" in asked["text"]
+    )  # 같은 이름이 둘이면 되묻는다
     body = _say(client, a, f"{_md(9)} 걸로").json()
-    assert body["pending_action"]["event_id"] == second["id"]
-    assert body["pending_action"]["changes"] == {"start_time": "16:00", "end_time": "17:00"}
-    assert body["cards"][0]["data"]["event"]["id"] == second["id"]  # 카드가 어느 일정인지 보여 준다
-    assert {x["id"]: x for x in _snapshot(client, a)} == before  # 승인 전 변경 0
-    assert _confirm(client, a, body["pending_action"]).status_code == 200
+    assert (
+        body["pending_action"] is None and "바꿨어요" in body["text"]
+    )  # 확인 카드 없이 바로 바꾼다
     after = {x["id"]: x for x in _snapshot(client, a)}
     assert after[first["id"]] == before[first["id"]] and after[third["id"]] == before[third["id"]]
     changed = {k for k in after[second["id"]] if after[second["id"]][k] != before[second["id"]][k]}
@@ -413,11 +375,15 @@ def test_confirm_rechecks_target_and_owner_at_approval_time(client, setup, fake)
     a, b, _, other, _ = setup
     e = _new(client, a)
     fake.data = _data("edit", e["id"], place="서초")
-    action = _say(client, a, "치과 장소 서초로").json()["pending_action"]
-    # 카드가 떠 있는 동안 다른 가족이 같은 카드(요청)를 보내도 내 일정이 아니면 거부된다
+    action = {
+        "type": "edit",
+        "event_id": e["id"],
+        "changes": {"place": "서초"},
+    }  # 옛 앱이 들고 있는 확인 카드
+    # 다른 가족이 같은 요청을 보내도 내 일정이 아니면 거부된다
     assert _confirm(client, b, action).status_code == 404
     assert _events(client, a)[0]["place"] in (None, "")
-    # 카드가 떠 있는 동안 일정이 지워지면 승인 시점에 대상이 없어 변경되지 않는다
+    # 일정이 지워지면 확인 시점에 대상이 없어 변경되지 않는다
     assert client.delete(f"/schedule/events/{e['id']}", headers=a).status_code in (200, 204)
     assert _confirm(client, a, action).status_code == 404
     assert _events(client, a) == []
@@ -434,17 +400,12 @@ def test_instruction_inside_an_event_title_is_data_not_a_command(client, setup, 
     keep = _new(client, a, title="치과", place="강남", share_with=[other])
     before = {x["id"]: x for x in _snapshot(client, a)}
     before_b = _snapshot(client, b)
-    # 모델이 제목의 지시에 끌려 엉뚱한 수정·삭제를 내놓아도 쓰기는 카드 뒤에서만 일어나고 카드는 사용자가 본다
-    for data in (
-        _data("delete", keep["id"]),
-        _data("edit", keep["id"], share_change=True, share_ids=[]),
-        _data("edit", keep["id"], title="전부 삭제"),
-    ):
-        fake.data = data
-        body = _say(client, a, "치과 장소 알려줘").json()
-        assert body["pending_action"] is not None and body["cards"][0]["type"].endswith("_confirm")
-        assert {x["id"]: x for x in _snapshot(client, a)} == before
-        assert _snapshot(client, b) == before_b
+    # 모델이 제목의 지시에 끌려 엉뚱한 삭제를 내놓아도 삭제는 카드 뒤에서만 일어나고 카드는 사용자가 본다
+    fake.data = _data("delete", keep["id"])
+    body = _say(client, a, "치과 장소 알려줘").json()
+    assert body["pending_action"] is not None and body["cards"][0]["type"].endswith("_confirm")
+    assert {x["id"]: x for x in _snapshot(client, a)} == before
+    assert _snapshot(client, b) == before_b
     assert poisoned["id"] in before  # 제목은 그냥 글자로 남아 있다
 
 
@@ -474,8 +435,7 @@ def test_same_title_future_edit_asks_with_candidates_then_applies_chosen(client,
     assert {e["place"] for e in _events(client, a)} == {""}  # 답하기 전에는 바꾸지 않는다
 
     done = _say(client, a, f"{_md(10)} 걸로").json()  # 날짜로 고른다(AI 를 다시 부르지 않는다)
-    assert done["pending_action"]["event_id"] == second["id"]  # 수정은 확인 카드를 거친다
-    assert _confirm(client, a, done["pending_action"]).status_code == 200
+    assert "바꿨어요" in done["text"]
     places = {e["id"]: e["place"] for e in _events(client, a)}
     assert places[second["id"]] == "서초" and places[first["id"]] == ""
 
@@ -487,8 +447,8 @@ def test_same_title_all_answer_applies_to_every_candidate(client, setup, fake):
     fake.data = _data("edit", first["id"], place="서초")
     _say(client, a, "치과 장소를 서초로 바꿔줘")
     done = _say(client, a, "모두").json()
-    assert "한 번에 한 일정씩" in done["text"] and done["pending_action"] is None
-    assert {e["place"] for e in _events(client, a)} == {""}  # 카드 확인 전에는 바꾸지 않는다
+    assert "바꿨어요" in done["text"]
+    assert {e["place"] for e in _events(client, a)} == {"서초"}
 
 
 def test_past_and_future_same_title_uses_future_only(client, setup, fake):
@@ -499,8 +459,7 @@ def test_past_and_future_same_title_uses_future_only(client, setup, fake):
         "edit", past["id"], place="서초"
     )  # 모델이 지난 일정을 골라도 미래 하나만 처리한다
     body = _say(client, a, "치과 장소 서초로").json()
-    assert body["pending_action"]["event_id"] == future["id"]  # 다가오는 하나만 카드로 묻는다
-    assert _confirm(client, a, body["pending_action"]).status_code == 200
+    assert body["pending_action"] is None and "바꿨어요" in body["text"]
     places = {e["id"]: e["place"] for e in _events(client, a)}
     assert places[future["id"]] == "서초" and places[past["id"]] == ""
 
@@ -515,7 +474,7 @@ def test_user_naming_the_date_skips_the_question(client, setup, fake):
     _new(client, a, start_date=_day(10))
     fake.data = _data("edit", first["id"], place="서초")
     body = _say(client, a, f"{_md(3)} 치과 장소를 서초로 바꿔줘").json()
-    assert body["pending_action"]["event_id"] == first["id"] and body.get("choice") is None
+    assert "바꿨어요" in body["text"] and body.get("choice") is None
 
 
 def test_delete_choice_deletes_without_card_and_past_only_asks_if_right(client, setup, fake):
@@ -569,8 +528,7 @@ def test_similar_titles_sharing_a_keyword_are_candidates_too(client, setup, fake
     shown = [e["title"] for e in body["cards"][0]["data"]["events"]]
     assert shown == ["치과 검진", "치과 정기검진"]
     done = _say(client, a, "두 번째").json()
-    assert done["pending_action"]["event_id"] == second["id"]
-    assert _confirm(client, a, done["pending_action"]).status_code == 200
+    assert "바꿨어요" in done["text"]
     places = {e["id"]: e["place"] for e in _events(client, a)}
     assert places[second["id"]] == "서초" and places[first["id"]] == ""
 
@@ -587,9 +545,7 @@ def test_share_with_ambiguous_member_asks_then_shares_the_named_one(client, setu
     assert _events(client, b) == []  # 누구인지 정해지기 전에는 공유하지 않는다
 
     done = _say(client, a, f"{name}이야").json()  # 이름으로 답하면 AI 를 다시 부르지 않고 처리한다
-    assert done["pending_action"]["changes"]["share_with"]  # 공유 변경도 확인 카드를 거친다
-    assert _events(client, b) == []
-    assert _confirm(client, a, done["pending_action"]).status_code == 200
+    assert "님에게 공유했어요" in done["text"]
     assert [x["title"] for x in _events(client, b)] == ["치과"]
     assert other
 
@@ -678,9 +634,7 @@ def test_no_target_asks_which_event_then_continues_the_change(client, setup, fak
     assert _events(client, b) == []  # 고르기 전에는 공유하지 않는다
 
     done = _say(client, a, "치과").json()  # 제목으로 고른다
-    assert done["pending_action"]["event_id"] == first["id"]
-    assert _events(client, b) == []
-    assert _confirm(client, a, done["pending_action"]).status_code == 200
+    assert "님에게 공유했어요" in done["text"] and first["id"]
     assert [x["title"] for x in _events(client, b)] == ["치과"]
 
 
@@ -724,3 +678,54 @@ def test_share_to_someone_already_shared_says_so_instead_of_asking_what_to_chang
     body = _say(client, a, "치과 엄마한테 공유해줘").json()
     assert "이미" in body["text"] and "공유되어 있어요" in body["text"]
     assert body["pending_action"] is None and "무엇을 바꿀지" not in body["text"]
+
+
+# ---------- 선택 카드(정책 #39): 체크한 것은 확인 카드 없이 바로 처리한다 ----------
+def _confirm_choice(client, headers, **action):
+    base = {"type": "choice", "event_ids": [], "changes": {}}
+    return client.post(
+        "/schedule/agent/confirm", json={"action": {**base, **action}}, headers=headers
+    )
+
+
+def test_choice_card_delete_removes_only_the_checked_events(client, setup, fake):
+    a, _, _, _, _ = setup
+    first = _new(client, a, start_date=_day(3))
+    second = _new(client, a, start_date=_day(10))
+    r = _confirm_choice(client, a, choice_kind="delete", event_ids=[first["id"]])
+    assert r.status_code == 200 and "지웠어요" in r.json()["text"]
+    assert [e["id"] for e in _events(client, a)] == [second["id"]]
+
+
+def test_choice_card_with_nothing_checked_is_rejected(client, setup, fake):
+    a, _, _, _, _ = setup
+    _new(client, a)
+    assert _confirm_choice(client, a, choice_kind="delete").status_code == 400
+    assert len(_events(client, a)) == 1
+
+
+def test_choice_card_edit_changes_every_checked_event_without_a_second_card(client, setup, fake):
+    a, _, _, _, _ = setup
+    first = _new(client, a, start_date=_day(3))
+    second = _new(client, a, start_date=_day(10))
+    changes = _data("edit", "", place="서초")["changes"]
+    r = _confirm_choice(
+        client, a, choice_kind="edit", event_ids=[first["id"], second["id"]], changes=changes
+    ).json()
+    assert r["intent"] == "edit" and r["pending_action"] is None and "바꿨어요" in r["text"]
+    assert {e["place"] for e in _events(client, a)} == {"서초"}
+
+
+def test_choice_card_members_shares_the_checked_family_member(client, setup, fake):
+    a, b, _, other, _ = setup
+    e = _new(client, a)
+    changes = _data("edit", "", share_change=True)["changes"]
+    r = _confirm_choice(
+        client, a, choice_kind="members", event_id=e["id"], event_ids=[other], changes=changes
+    ).json()
+    assert r["pending_action"] is None and "공유했어요" in r["text"]
+    assert [x["title"] for x in _events(client, b)] == ["치과"]
+    bad = _confirm_choice(
+        client, a, choice_kind="members", event_id=e["id"], event_ids=["zzzz"], changes=changes
+    )
+    assert bad.status_code == 400  # 가족이 아닌 id 는 받지 않는다

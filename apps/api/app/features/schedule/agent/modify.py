@@ -25,7 +25,7 @@ from . import choice as choice_mod
 from . import members as members_mod
 from . import reader, register
 from .members import Member
-from .schemas import AgentResponse, Card, Choice, PendingAction
+from .schemas import AgentResponse, Card, PendingAction
 
 TITLE_MAX = 120
 PLACE_MAX = 200
@@ -59,7 +59,11 @@ def _share_nothing(event: Event, text: str) -> str:
     if REMOVE_WORDS.search(text):
         return f"{named} 일정은 이미 공유받는 사람이 없어요."
     return f"{named} 일정을 공유하지 못했어요. 말씀하신 분을 가족에서 찾지 못했어요."
-NOT_FOUND_OFFER_TEXT = "해당하는 일정이 등록되어 있지 않아요. 새로 등록하려면 제목과 날짜를 알려 주세요"
+
+
+NOT_FOUND_OFFER_TEXT = (
+    "해당하는 일정이 등록되어 있지 않아요. 새로 등록하려면 제목과 날짜를 알려 주세요"
+)
 NOT_SHARE_OWNER = "공유 대상은 일정을 처음 만든 분만 바꿀 수 있어요"
 SHARE_PERSONAL_ONLY = "공유 대상은 개인 채팅에서만 바꿀 수 있어요"
 
@@ -90,6 +94,7 @@ def clean_changes(raw, member_ids=frozenset()) -> dict:
     return {
         "title": _text(raw.get("title"), TITLE_MAX),
         "date": _text(raw.get("date"), 10),
+        "date_rel": register.clean_rel(raw.get("date_rel")),
         "start_time": _text(raw.get("start_time"), 5),
         "end_time": _text(raw.get("end_time"), 5),
         "kind": kind if kind in (1, 2) and not isinstance(kind, bool) else 0,
@@ -121,7 +126,7 @@ def _nothing_text(event: Event, changes: dict) -> str:
     said = any(
         changes.get(k)
         for k in ("title", "date", "start_time", "end_time", "place", "memo", "clear", "kind")
-    )
+    ) or register.has_rel(changes.get("date_rel"))
     if said:
         return f"{reader.event_text(event)} 일정은 이미 그렇게 되어 있어요."
     return NOTHING_TEXT
@@ -133,6 +138,11 @@ def build_update(changes: dict, event: Event, now: date) -> dict:
     if changes["title"]:
         out["title"] = changes["title"]
     new_date = register.valid_date(changes["date"], now)
+    rel = changes.get("date_rel")
+    if not changes["date"] and register.has_rel(rel):
+        # 상대 표현: 요일을 지정하면 오늘 기준, weeks·days 만이면 그 일정의 원래 날짜 기준(같은 요일 유지)
+        base = now if rel["weekday"] != -1 else service.current_when(event)[0]
+        new_date = register.resolve_date(base, rel)
     if new_date:
         out["start_date"] = new_date
     if changes["kind"]:
@@ -221,12 +231,13 @@ def respond_edit(
     reply: str = "",
     unnamed: bool = False,
 ) -> AgentResponse:
-    """수정(제목·날짜·시간·장소·메모와 원본자의 공유 대상 변경)은 항상 확인 카드를 거쳐 사용자가 [바꾸기]를 눌러야 실행한다.
-    같은 제목의 일정이 여럿이면 시점 규칙으로 좁히거나 후보를 보여 주며 되묻는다(`choice.narrow`).
-    db·group_id 는 호출 모양을 맞추려고 받을 뿐 쓰지 않는다(확인 전에는 DB 를 바꾸지 않는다)."""
+    """수정(제목·날짜·시간·장소·메모와 원본자의 공유 대상 변경)은 확인 카드 없이 바로 처리한다(정책 #32·#40).
+    받은 사람의 일정은 독립이라 원본을 고쳐도 영향이 없고, 삭제만 확인 카드를 거친다.
+    같은 제목의 일정이 여럿이면 시점 규칙으로 좁히거나 후보를 보여 주며 되묻는다(`choice.narrow`, 정책 #33).
+    db 를 주지 않으면(순수 계산 호출) 바뀔 내용을 카드로만 만든다."""
     event = events.get(target_id)
     if event is None:
-        wants = any(
+        wants = register.has_rel(changes.get("date_rel")) or any(
             changes.get(k)
             for k in (
                 "title",
@@ -241,14 +252,14 @@ def respond_edit(
         )
         found = choice_mod.which_candidates(events, now) if wants and unnamed else []
         if found:  # 일정을 이름 없이 가리켰으면 후보를 보여 주며 어느 일정인지 되묻는다(정책 #35)
-            return choice_mod.ask_which("edit", found, changes)
+            return choice_mod.ask_which("edit", found, changes, choice_mod.which_more(events, now))
         # 이름을 말했는데 없으면 찾지 못했다고 안내하고 새 등록을 권한다
         return AgentResponse(intent="edit", text=NOT_FOUND_OFFER_TEXT)
     if not service.owns(event, user_id):
         return AgentResponse(intent="edit", text=NOT_OWNER_EDIT)
     # 모델이 공유 변경으로 표시하지 못해도, 바꿀 다른 내용이 없고 문장에서 같은 호칭의 가족이 여럿 잡히면 코드가 되묻는다
     # (되묻기 답을 처리할 때는 text 가 비어 있다)
-    only_who = not any(
+    only_who = not register.has_rel(changes.get("date_rel")) and not any(
         changes.get(k)
         for k in ("title", "date", "start_time", "end_time", "place", "memo", "clear", "share_ids")
     )
@@ -261,7 +272,12 @@ def respond_edit(
         ask = members_mod.ask_text(
             members or [], text, user_id, reply or register.MEMBER_UNCLEAR_TEXT
         )
-        return choice_mod.ask_member(event, changes, ask)
+        return choice_mod.ask_member(
+            event,
+            changes,
+            ask,
+            members_mod.option_lines(members_mod.same_call(members or [], text, user_id)),
+        )
     if not changes.get("share_change"):
         decision, found = choice_mod.narrow(event, events, now, "edit", text, related)
         if decision == "ask" and build_update(changes, event, now):
@@ -318,6 +334,38 @@ def respond_edit(
         if share_new is not None:  # 공유만 바꾸려 했는데 바뀐 게 없다: 이유를 밝힌다
             return AgentResponse(intent="edit", text=_share_nothing(event, text))
         return AgentResponse(intent="edit", text=_nothing_text(event, changes))
+    if db is not None and group_id:  # 수정은 확인 카드 없이 바로 처리한다(정책 #32·#40)
+        done = confirm_edit(
+            db, user_id, group_id, PendingAction(type="edit", event_id=event.id, changes=update)
+        )
+        # 카드 없이 바로 바꾸므로 무엇이 어떻게 바뀌었는지 안내에 밝힌다(잘못 읽었으면 사용자가 바로 알아챈다)
+        summary = "; ".join(f"{c['label']} {c['before']} → {c['after']}" for c in lines)
+        if summary:
+            done.text = done.text.replace(" 일정을 바꿨어요.", f" 일정을 바꿨어요 ({summary}).", 1)
+        if share_new is not None:
+            labels = {m.id: m.label for m in members or []}
+            removed = [labels[i] for i in current if i not in share_new and i in labels]
+            added = [labels[i] for i in share_new if i not in current and i in labels]
+            if set(update) == {
+                "share_with"
+            }:  # 공유만 바꿨으면 요약 대신 공유한 사실을 직접 알리고 결과 카드는 붙이지 않는다
+                named = reader.event_text(event)
+                parts = []
+                if added:
+                    parts.append(f"{named} 일정을 {', '.join(added)}님에게 공유했어요.")
+                if removed:
+                    parts.append(
+                        f"{named} 일정 공유에서 {', '.join(removed)}님을 뺐어요. 받은 일정도 같이 사라졌어요."
+                    )
+                done.text = " ".join(parts) or done.text
+                done.cards = []
+                removed = []  # 위 문장에 이미 담았다
+            if removed:
+                done.text += (
+                    f" {', '.join(removed)}님은 공유에서 뺐고, 받은 일정도 같이 사라졌어요."
+                )
+        return done
+    # db 를 주지 않는 순수 계산 호출은 바뀔 내용을 카드로만 만들어 돌려준다
     card = Card(type="edit_confirm", data={"event": reader.brief(event), "changes": lines})
     return AgentResponse(
         intent="edit",
@@ -350,7 +398,7 @@ def respond_delete(
     if event is None:
         found = choice_mod.which_candidates(events, now) if now is not None and unnamed else []
         if found:
-            return choice_mod.ask_which("delete", found)
+            return choice_mod.ask_which("delete", found, None, choice_mod.which_more(events, now))
         return AgentResponse(intent="delete", text=NOT_FOUND_OFFER_TEXT)
     if not service.owns(event, user_id):
         return AgentResponse(intent="delete", text=NOT_OWNER_DELETE)
@@ -464,6 +512,50 @@ def confirm_delete(
     return AgentResponse(intent="delete", text=text)
 
 
+def apply_choice(
+    db: Session, user_id: str, group_id: str, action: PendingAction, today: date
+) -> AgentResponse:
+    """선택 카드에서 사용자가 체크한 일정(또는 가족)을 확인 카드 없이 바로 처리한다(정책 #39).
+    앱이 돌려준 내용은 믿지 않는다: 일정을 다시 찾고 소유자와 값을 다시 확인한다(`respond_edit`·`delete_many`)."""
+    ids = list(dict.fromkeys(action.event_ids))
+    if not ids:
+        raise bad_request("invalid_action", "고른 항목이 없어요")
+    choice_mod.take(group_id, user_id)  # 카드로 골랐으니 글로 답하는 되묻기는 끝난다
+    if action.choice_kind == "delete":
+        if (
+            len(ids) > MANY_LIMIT
+        ):  # 선택 카드는 10개까지만 보여 주므로 넘으면 조용히 자르지 않고 거절한다
+            raise bad_request("invalid_action", f"한 번에 {MANY_LIMIT}개까지만 지울 수 있어요")
+        done, failed = delete_many(db, user_id, group_id, ids)
+        return AgentResponse(intent="delete", text=many_text(done, failed))
+    family = members_mod.load(db, group_id)
+    changes = dict(action.changes)
+    targets = ids
+    if (
+        action.choice_kind == "members"
+    ):  # 체크한 것은 공유할 가족이다: 정해 둔 사람에 더해 그 일정의 공유를 바꾼다
+        known = {m.id for m in family}
+        who = [i for i in ids if i in known and i != user_id]
+        if not who:
+            raise bad_request("invalid_action", "고른 가족을 찾지 못했어요")
+        merged = list(dict.fromkeys([*changes.get("share_ids", []), *who]))
+        changes = {**changes, "share_ids": merged, "member_ambiguous": False, "share_change": True}
+        targets = [action.event_id]
+    texts: list[str] = []
+    cards: list[Card] = []
+    for event_id in targets:
+        event = schedule_repo.get(db, group_id, event_id, user_id)
+        if event is None or not service.owns(event, user_id):
+            texts.append(NOT_FOUND_TEXT)
+            continue
+        one = respond_edit(
+            user_id, event.id, changes, {event.id: event}, today, family, "personal", db, group_id
+        )
+        texts.append(one.text)  # 바꿨으면 바뀐 내용, 이미 그렇게 되어 있거나 못 바꾸면 그 이유
+        cards += one.cards
+    return AgentResponse(intent="edit", text=" ".join(texts), cards=cards)
+
+
 def resolve_choice(
     db: Session, user_id: str, group_id: str, chosen, text: str, today: date
 ) -> AgentResponse | None:
@@ -515,26 +607,23 @@ def resolve_choice(
         ):  # 사용자가 후보 중에서 골랐으므로 카드 없이 바로 지운다(정책 #29)
             done, failed = delete_many(db, user_id, group_id, [e.id for e in picked])
             return AgentResponse(intent="delete", text=many_text(done, failed))
-        if len(picked) > 1:  # 수정은 확인 카드 한 장에 한 일정씩이라 하나를 고르게 한다
-            return AgentResponse(
-                intent="edit",
-                text="수정은 한 번에 한 일정씩 확인해야 해요. 어느 쪽부터 바꿀까요?",
-                cards=[Card(type="event_list", data={"events": [reader.brief(e) for e in picked]})],
-                choice=Choice(
-                    kind="edit", event_ids=[e.id for e in picked], changes=chosen.changes
-                ),
-            )
         family = members_mod.load(db, group_id)
-        return respond_edit(
-            user_id,
-            picked[0].id,
-            chosen.changes,
-            {picked[0].id: picked[0]},
-            today,
-            family,
-            "personal",
-            db,
-            group_id,
-        )
+        texts: list[str] = []
+        cards: list[Card] = []
+        for event in picked:  # 고른 일정마다 바로 바꾸고 무엇이 바뀌었는지 밝힌다
+            one = respond_edit(
+                user_id,
+                event.id,
+                chosen.changes,
+                {event.id: event},
+                today,
+                family,
+                "personal",
+                db,
+                group_id,
+            )
+            texts.append(one.text)
+            cards += one.cards
+        return AgentResponse(intent="edit", text=" ".join(texts), cards=cards)
     except ApiError as e:
         return AgentResponse(intent=chosen.kind, text=e.message)

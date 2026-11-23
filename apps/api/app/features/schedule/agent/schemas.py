@@ -75,6 +75,11 @@ class Choice(BaseModel):
     past: bool = False  # 지난 일정 하나가 맞는지 묻는 중(삭제)
     members: bool = False  # 공유할 사람(같은 호칭의 가족이 여럿)을 묻는 중(수정)
     # kind 가 register 이면 changes 에 등록하려던 초안이 들어 있다(이미 있는 일정을 또 등록할지 묻는 중)
+    # 앱이 체크박스 선택 카드로 보여 줄 후보: [{"id": 일정·부탁·구성원 id, "line": 한 줄 표기}]. 개인 채팅에서만 카드로 보인다
+    options: list[dict] = Field(default_factory=list, max_length=20)
+    more: int = Field(
+        default=0, ge=0
+    )  # 후보가 많아 가까운 일정 순으로 10개만 보여 줬을 때 보이지 않은 나머지 수
 
 
 class AgentRequest(BaseModel):
@@ -100,11 +105,14 @@ class PendingAction(BaseModel):
         "request_edit",
         "request_cancel",
         "habit_check",
+        "choice",
     ]
-    event_id: str = ""  # 수정·삭제 대상(등록은 비어 있음)
+    event_id: str = ""  # 수정·삭제 대상(등록은 비어 있음). choice 이고 choice_kind 가 members 이면 공유를 바꿀 일정
     event_ids: list[str] = Field(
-        default_factory=list, max_length=10
-    )  # 여러 건 삭제의 대상(한 번에 10개까지)
+        default_factory=list, max_length=20
+    )  # 여러 건 삭제의 대상(한 번에 10개까지). choice 이면 사용자가 체크한 일정·부탁·구성원 id
+    # choice: 선택 카드에서 체크한 것을 바로 처리한다(확인 카드 없이). 무엇을 처리할지
+    choice_kind: Literal["", "edit", "delete", "request_edit", "request_cancel", "members"] = ""
     changes: dict = Field(default_factory=dict)  # 수정일 때 바뀌는 값
     draft: Draft | None = None  # 등록(공유 확인)·부탁 보내기일 때 등록할 내용
     request_id: str = ""  # 부탁 받는 사람 바꾸기·취소 대상

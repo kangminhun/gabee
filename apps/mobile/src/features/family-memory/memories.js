@@ -131,6 +131,9 @@ export function errorState(error) {
 /** 사용자·가족이 바뀌면 달라지는 범위 키. 없으면(로그아웃) null. */
 export const scopeKey = (user) => (user?.id ? `${user.id}:${user.active_group_id ?? ""}` : null);
 
+/** 로그아웃(anonymous) 상태로 추억 화면에 직접 들어오면 로그인으로 보낸다. 세션 확인 중(loading)·서버 연결 불가(unreachable)에는 기다린다. */
+export const needsLogin = (status) => status === "anonymous";
+
 export const initialMemoriesState = () => ({ scope: null, seq: 0, status: "idle", items: [], error: null });
 
 /**
@@ -162,6 +165,18 @@ export function memoriesReducer(state, action) {
     default:
       return state;
   }
+}
+
+/**
+ * 사진 로딩 실패를 "사라진 사진" 액션으로 바꾼다. mock 모드의 합성 사진은 서버에 없는 가짜 id 라 늘 404 인데, 그걸 사라진 사진으로 처리하면 후보가 몇 초 만에 모두 사라진다.
+ * @param {"off" | "on" | "mock"} mode
+ * @param {string} candidateId
+ * @param {string} attachmentId
+ * @returns {{ type: "photoGone", candidateId: string, attachmentId: string } | null} mock 이면 null(아무것도 하지 않는다)
+ */
+export function photoGoneAction(mode, candidateId, attachmentId) {
+  if (mode === "mock") return null;
+  return { type: "photoGone", candidateId, attachmentId };
 }
 
 /** 후보에서 사진 한 장을 뺀 새 후보(대표가 빠지면 남은 첫 사진이 대표, 개수·날짜를 다시 센다). */

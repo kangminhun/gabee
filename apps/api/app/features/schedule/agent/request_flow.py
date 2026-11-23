@@ -38,12 +38,10 @@ ACTIONS = ("create", "edit", "cancel", "query")
 NOT_FOUND_TEXT = "어떤 부탁인지 찾지 못했어요. 부탁 이름이나 날짜를 함께 알려 주세요"
 NOT_SENDER_EDIT = "내가 보낸 부탁의 받는 사람만 바꿀 수 있어요"
 NOT_SENDER_CANCEL = "내가 보낸 부탁만 취소할 수 있어요"
-CONTENT_FIXED_TEXT = "부탁의 제목·날짜·시간·장소는 바꿀 수 없어요. 바꾸려면 부탁을 취소하고 다시 보내 주세요(메모는 부탁 상세 화면에서 바꿀 수 있어요)"
-MEMO_IN_APP_TEXT = (
-    "부탁 메모는 채팅에서 바꾸지 않아요. 부탁 상세 화면의 메모 [바꾸기]에서 직접 바꿔 주세요"
-)
+CONTENT_FIXED_TEXT = "부탁의 제목·날짜·시간·장소는 바꿀 수 없어요. 바꾸려면 부탁을 취소하고 다시 보내 주세요(메모는 바꿀 수 있어요)"
+MEMO_SAME_TEXT = "부탁의 메모가 이미 그렇게 되어 있어요"
 WHO_HOW_TEXT = "받는 사람을 어떻게 바꿀지 알려 주세요. 모두 빼려면 부탁을 취소해 주세요"
-NOTHING_TEXT = "받는 사람이 그대로예요. 누구를 넣고 뺄지 알려 주세요"
+NOTHING_TEXT = "받는 사람이 이미 그렇게 되어 있어요"
 NOT_UNDERSTOOD_TEXT = "부탁을 보낼지, 바꿀지, 취소할지, 현황을 볼지 알려 주세요"
 NONE_FOUND_TEXT = "해당하는 부탁을 찾지 못했어요"
 GIVE_UP_TEXT = (
@@ -197,9 +195,9 @@ def respond(
     action = fields["action"]
     labels = {m.id: m.label for m in members}
     if action == "create":
-        return _create(request_draft, fields, reply, user_id, members, labels, text)
+        return _create(db, group_id, request_draft, fields, reply, user_id, members, labels, text)
     if action == "edit":
-        return _edit(user_id, fields, view, labels, today, text)
+        return _edit(db, group_id, user_id, fields, view, members, labels, today, text)
     if action == "cancel":
         return _cancel(user_id, fields, view, labels, today, text)
     if action == "query":
@@ -223,6 +221,8 @@ def _question(draft: Draft, ambiguous: bool, reply: str) -> str:
 
 
 def _create(
+    db: Session,
+    group_id: str,
     request_draft: Draft | None,
     fields: dict,
     reply: str,
@@ -254,33 +254,19 @@ def _create(
             else _question(draft, ambiguous, reply)
         )
         return AgentResponse(intent="request", text=text, draft=asked)
-    # 보내기는 상대에게 영향이 가므로 항상 확인 카드를 거친다(요구사항 schedule-agent.md). 확인 전에는 아무것도 보내지 않는다
-    who = [{"id": i, "name": labels[i]} for i in draft.share_ids if i in labels]
-    card = Card(
-        type="request_confirm",
-        data={
-            "action": "create",
-            "title": draft.title,
-            "date": draft.date,
-            "start_time": draft.start_time,
-            "end_time": draft.end_time,
-            "place": draft.place,
-            "memo": draft.memo,
-            "to": who,
-        },
-    )
-    return AgentResponse(
-        intent="request",
-        text=f"{', '.join(w['name'] for w in who)}에게 부탁을 보낼까요?",
-        cards=[card],
-        pending_action=PendingAction(type="request_register", draft=draft),
+    # 제목·날짜·받는 사람이 모두 정해졌으면 확인 카드 없이 바로 보낸다(정책 #40)
+    return confirm(
+        db, user_id, group_id, PendingAction(type="request_register", draft=draft), members
     )
 
 
 def _edit(
+    db: Session,
+    group_id: str,
     user_id: str,
     fields: dict,
     view: RequestView,
+    members: list[Member],
     labels: dict[str, str],
     today: date | None = None,
     text: str = "",
@@ -297,50 +283,56 @@ def _edit(
         if decision == "ask":
             return _ask_which("request_edit", found, user_id, labels, fields)
         row = found
-    return _edit_row(user_id, fields, row, labels)
+    return _edit_row(db, group_id, user_id, fields, row, members, labels)
 
 
-def _edit_row(user_id: str, fields: dict, row: dict, labels: dict[str, str]) -> AgentResponse:
+def _edit_row(
+    db: Session,
+    group_id: str,
+    user_id: str,
+    fields: dict,
+    row: dict,
+    members: list[Member],
+    labels: dict[str, str],
+) -> AgentResponse:
     wanted = [i for i in fields["to_ids"] if i != user_id]
-    # 메모는 채팅(에이전트)에서 바로 쓰지 않는다: 상대에게 보이는 부탁을 확인 카드 없이 고치는 경로가 되기 때문이다.
-    # 부탁 상세 화면의 메모 [쓰기]/[바꾸기](사용자가 직접 누르는 `PUT /schedule/requests/{id}/memo`)로만 바꾼다
-    if fields["memo"] and not wanted:
-        return AgentResponse(intent="request", text=MEMO_IN_APP_TEXT)
+    memo = fields["memo"]
+    # 메모는 수락 여부와 상관없이 보낸 사람이 바꿀 수 있다(정책 #25). 이미 수락한 사람의 일정은 독립이라 바뀌지 않는다
+    memo_done = None
+    if memo and memo != row["memo"]:
+        updated = together.change_memo(db, group_id, user_id, row["id"], memo)
+        memo_done = AgentResponse(
+            intent="request",
+            text=f"{_row_when(row)} '{row['title']}' 부탁의 메모를 바꿨어요.",
+            cards=[
+                Card(type="request_list", data={"requests": [_brief(updated, user_id, labels)]})
+            ],
+        )
+    if memo and not wanted:
+        return memo_done or AgentResponse(intent="request", text=MEMO_SAME_TEXT)
     if not wanted:
         return AgentResponse(intent="request", text=WHO_HOW_TEXT)
     current = [r["user_id"] for r in row["recipients"]]
     if set(wanted) == set(current):
-        return AgentResponse(intent="request", text=NOTHING_TEXT)
+        return memo_done or AgentResponse(intent="request", text=NOTHING_TEXT)
     dropped_accepted = [
         r["user_id"]
         for r in row["recipients"]
         if r["status"] == "accepted" and r["user_id"] not in wanted
     ]
-    text = "이렇게 바꿀까요?"
+    # 받는 사람 변경은 확인 카드 없이 바로 처리한다(정책 #10). 수락한 분을 빼면 그분의 일정이 사라지는 것도 알린다
+    done = confirm(
+        db,
+        user_id,
+        group_id,
+        PendingAction(type="request_edit", request_id=row["id"], to_ids=wanted),
+        members,
+    )
     if dropped_accepted:
-        text += " 수락한 분을 제외하면 그 일정도 같이 사라져요."
-    if fields["memo"]:
-        text += " 메모는 채팅에서 바꾸지 않아요(부탁 상세 화면에서 바꿔 주세요)."
-    card = Card(
-        type="request_confirm",
-        data={
-            "action": "edit",
-            "request": _brief(row, user_id, labels),
-            "changes": [
-                {
-                    "label": "받는 사람",
-                    "before": _names(current, labels),
-                    "after": _names(wanted, labels),
-                }
-            ],
-        },
-    )
-    return AgentResponse(
-        intent="request",
-        text=text,
-        cards=[card],
-        pending_action=PendingAction(type="request_edit", request_id=row["id"], to_ids=wanted),
-    )
+        done.text += " 수락한 분을 제외해서 그 일정도 같이 사라졌어요."
+    if memo_done:
+        done.text = memo_done.text + " " + done.text
+    return done
 
 
 def _cancel(
@@ -408,16 +400,24 @@ def _narrow(row: dict, view: RequestView, user_id: str, today: date, text: str):
 def _ask_which(
     kind: str, found: list, user_id: str, labels: dict[str, str], fields: dict
 ) -> AgentResponse:
+    more = max(len(found) - choice_mod.OPTION_LIMIT, 0)
+    found = found[: choice_mod.OPTION_LIMIT]
     title = found[0]["title"]
     return AgentResponse(
         intent="request",
-        text=f"'{title}' 부탁이 {len(found)}개 있어요. 어느 쪽인가요? 모두인가요?",
+        text=f"'{title}' 부탁이 {len(found) + more}개 있어요. 어느 쪽인가요? 모두인가요?{choice_mod.more_text(more)}",
         cards=[
             Card(
                 type="request_list", data={"requests": [_brief(r, user_id, labels) for r in found]}
             )
         ],
-        choice=Choice(kind=kind, event_ids=[r["id"] for r in found], changes=fields),
+        choice=Choice(
+            kind=kind,
+            event_ids=[r["id"] for r in found],
+            changes=fields,
+            options=[{"id": r["id"], "line": f"{_row_when(r)} '{r['title']}'"} for r in found],
+            more=more,
+        ),
     )
 
 
@@ -454,14 +454,50 @@ def resolve_choice(
     if not ids:
         return AgentResponse(intent="request", text="알겠어요. 그대로 두었어요.")
     picked = [r for r in rows if r["id"] in ids]
-    if len(picked) > 1:  # 부탁은 확인 카드 한 장에 한 건씩이라 하나를 고르게 한다
-        verb = "취소" if chosen.kind == "request_cancel" else "수정"
-        one = _ask_which(chosen.kind, picked, user_id, labels, chosen.changes)
-        one.text = f"부탁은 한 번에 한 건씩 확인해야 해요. 어느 쪽부터 {verb}할까요?"
-        return one
     if chosen.kind == "request_cancel":
+        if len(picked) > 1:  # 글로 답한 취소는 확인 카드 한 장에 한 건씩이라 하나를 고르게 한다
+            one = _ask_which(chosen.kind, picked, user_id, labels, chosen.changes)
+            one.text = "부탁 취소는 한 번에 한 건씩 확인해야 해요. 어느 쪽부터 취소할까요?"
+            return one
         return _cancel_row(user_id, picked[0], labels)
-    return _edit_row(user_id, chosen.changes, picked[0], labels)
+    texts = [
+        _edit_row(db, group_id, user_id, chosen.changes, r, members, labels).text for r in picked
+    ]
+    return AgentResponse(intent="request", text=" ".join(texts))
+
+
+def apply_choice(
+    db: Session,
+    user_id: str,
+    group_id: str,
+    action: PendingAction,
+    today: date,
+    members: list[Member],
+) -> AgentResponse:
+    """선택 카드에서 체크한 부탁을 확인 카드 없이 바로 취소(또는 받는 사람 바꾸기)한다(정책 #39). 부탁은 다시 찾고 보낸 사람인지 확인한다."""
+    ids = list(dict.fromkeys(action.event_ids))
+    if not ids:
+        raise bad_request("invalid_action", "고른 항목이 없어요")
+    choice_mod.take(group_id, user_id)
+    view = load(db, group_id, user_id, today, detail=True)
+    labels = {m.id: m.label for m in members}
+    texts: list[str] = []
+    for request_id in ids:
+        row = view.rows.get(request_id)
+        if row is None or row["from_id"] != user_id:
+            texts.append(NOT_FOUND_TEXT)
+            continue
+        if action.choice_kind == "request_cancel":
+            one = _cancel_row(user_id, row, labels)
+            if (
+                one.pending_action is not None
+            ):  # 선택 카드에서 골랐으니 확인 카드 없이 바로 취소한다
+                texts.append(confirm(db, user_id, group_id, one.pending_action, members).text)
+                continue
+        else:
+            one = _edit_row(db, group_id, user_id, action.changes, row, members, labels)
+        texts.append(one.text)
+    return AgentResponse(intent="request", text=" ".join(texts))
 
 
 def _query(
