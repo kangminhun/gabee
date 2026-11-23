@@ -39,7 +39,7 @@
 | 거부 | 위장·변조·미커밋 사례, val·test·all | 위와 같음 + 허용 목록 밖 사례(`s-gen-…` 라도 5건 밖), 일반화 파일에 든 공식 사례, 공식 dev 파일 경로로 온 일반화 사례, 고정값 불일치 |
 | 한도 | 사례 ≤ 10, 반복 ≤ 3, 명시적 `--case`, 승인 금액·사전 점검 기록 1회용, 분할 `legacy`·`dev` | 변경 없음 |
 
-같은 검증(`runner.verify_committed` + `runner.verify_dev_source`)을 사전 점검 7번과 실제 실행(CLI `_execute` 의 허가 발급 전, 러너 `_check_real_grant`) 양쪽이 쓴다. 공식 dev 사례 검증은 일반화 파일을 읽지 않는다(시험이 확인). 시험: `tests/agent_eval/test_gen_gate.py`.
+**역할 구분(내용은 러너, 경로는 CLI)**: 러너(`_check_real_grant`)는 파일 경로를 모르므로 사례 **내용**(id·내용 해시·고정값 일치·HEAD 일치)만 `verify_committed` 로 대조한다. 파일 **경로** 검사(`verify_dev_source`)는 사례 파일을 알고 있는 쪽, 곧 사전 점검 7번과 CLI `_execute`(허가 발급·네트워크 호출 전)가 맡는다. 같은 내용의 다른 경로는 러너만으로는 통과하므로 CLI 쪽 경로 검사가 필요하며, `--real` 은 사전 점검 7번에서 먼저 막히고 `_execute` 가 사전 점검을 거치지 않은 호출에도 같은 검사를 다시 적용한다(`test_gen_gate.py` 의 `_execute` 시험은 이 검사를 빼면 실패함을 확인했다). 공식 dev 사례 검증은 일반화 파일을 읽지 않는다(시험이 확인). 시험: `tests/agent_eval/test_gen_gate.py`.
 
 - 사전 점검 1·3번(API 키·NER)은 키·NER 모델이 있는 메인 체크아웃에서만 통과한다.
 - 예상 비용(`--repeat 3`, 15 case-run): 기본 가정 0.0630 USD, 메인 루프 최악 0.18 USD, 구조적 이론 최대 1.77 USD. 최근 실측은 case-run 당 약 0.0019 USD(→ 약 0.03 USD). 새 비용 상한을 따로 정해야 한다(사전 거부 기준이 0.18 이라 0.15 로는 거부된다).

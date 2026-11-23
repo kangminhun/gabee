@@ -168,6 +168,104 @@ def test_a_disguised_dev_file_or_wrong_path_is_refused(gen_items, official_items
     assert check.status == preflight.FAIL and "허용된 사례 파일" in check.detail
 
 
+# ---------- 실제 CLI 실행 경로: 허용되지 않은 --dev-file 은 허가 발급·네트워크 호출 전에 거부 ----------
+def _real_args(dev_file, split="dev"):
+    return cli.build_parser().parse_args(
+        [
+            "--real",
+            "--approve-usd",
+            "0.2",
+            "--split",
+            split,
+            "--dev-file",
+            str(dev_file),
+            "--repeat",
+            "3",
+            *[a for i in range(1, 6) for a in ("--case", f"s-gen-01-mixed-0{i}")],
+        ]
+    )
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    """실제 호출·허가 발급이 한 번이라도 일어나면 시험을 실패시킨다."""
+    import httpx
+
+    from app.shared.config import settings
+    from app.shared.llm import transport
+
+    monkeypatch.setenv(real_gate.ENV_NAME, "1")
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-canary-gen-gate-0001")
+    sent: list[str] = []
+
+    def boom(*a, **k):
+        sent.append("call")
+        raise AssertionError("실제 호출을 시도했다")
+
+    def no_grant(*a, **k):
+        sent.append("grant")
+        raise AssertionError("허가가 발급됐다")
+
+    monkeypatch.setattr(httpx, "post", boom)
+    monkeypatch.setattr(httpx.Client, "send", boom)
+    monkeypatch.setattr(transport, "post_messages", boom)
+    monkeypatch.setattr(real_gate, "issue_grant", no_grant)
+    return sent
+
+
+def test_the_cli_execute_path_refuses_a_disallowed_dev_file_before_any_grant_or_call(
+    tmp_path, no_network, monkeypatch
+):
+    """`_execute` 자체의 검사(사전 점검을 거치지 않은 호출에도 적용): 같은 내용의 다른 경로는 허가 발급 전에 거부한다."""
+    copy = tmp_path / "cases_dev_copy.json"
+    copy.write_bytes(GEN.read_bytes())
+    args = _real_args(copy)
+    plan = cli.make_plan(args)
+    messages: list[str] = []
+    code = cli._execute(args, plan, messages.append)
+    assert code == cli.REFUSED
+    assert any("허용된 사례 파일" in m for m in messages), messages
+    assert no_network == []  # 허가 발급도, 모델 호출도 없었다
+
+
+def test_the_full_real_cli_stops_at_the_preflight_for_a_disallowed_dev_file(tmp_path, no_network):
+    """`--real` 전체 경로: 사전 점검 7번이 거부하고 실행(허가 발급)에는 들어가지 않는다."""
+    copy = tmp_path / "cases_dev_copy.json"
+    copy.write_bytes(GEN.read_bytes())
+    lines: list[str] = []
+    code = cli.main(
+        [
+            "--real",
+            "--approve-usd",
+            "0.2",
+            "--split",
+            "dev",
+            "--dev-file",
+            str(copy),
+            "--repeat",
+            "3",
+            *[a for i in range(1, 6) for a in ("--case", f"s-gen-01-mixed-0{i}")],
+        ],
+        out=lines.append,
+    )
+    assert code != cli.OK
+    assert any("허용된 사례 파일" in line for line in lines)
+    assert no_network == []
+
+
+def test_the_runner_checks_case_content_and_the_cli_checks_the_file_path(gen_items, tmp_path):
+    """역할 구분: 러너(`_check_real_grant`)는 파일 경로를 모르므로 사례 **내용**만 대조하고, 경로는 CLI(`verify_dev_source`)가 맡는다.
+    같은 내용이면 러너는 경로와 무관하게 통과하므로 경로 검사가 CLI 쪽에 반드시 있어야 한다는 것을 고정한다."""
+    ids = [c.id for c in gen_items]
+    options = RunOptions("r", mode="real", approved_usd=D("1"))
+    with real_grant_scope(real_grant_for(gen_items)):
+        assert runner._check_real_grant(gen_items, gen_items, ids, options) is not None
+    copy = tmp_path / "other_path.json"
+    copy.write_bytes(GEN.read_bytes())
+    with pytest.raises(RunnerRefused, match="허용된 사례 파일"):
+        runner.verify_dev_source(copy, gen_items)
+
+
 # ---------- val·test·all 은 계속 금지, 한도 불변 ----------
 @pytest.mark.parametrize("split", ["val", "test", "all"])
 def test_val_test_all_real_calls_stay_forbidden_even_with_the_generalization_file(split):
