@@ -1,6 +1,6 @@
 """할 일 라우팅 회귀 평가 사례 2건(`todo_routing_cases`)의 고정값·정합·가짜 모델 시험(L0/L2, 실제 호출 없음).
 
-이 사례는 설계·고정값·가짜 모델 시험까지다. 실호출 게이트(`runner.verify_committed`)는 지금 이 사례를 거부해야 하고(게이트를 완화하지 않았다는 증거),
+이 파일은 사례의 설계·고정값·가짜 모델 시험이다. 실호출 게이트가 이 두 사례만 정확히 허용하는지(그리고 그 밖은 계속 거부하는지)는 `test_todo_gate.py` 가 본다.
 공식 dev·일반화 사례 파일과 그 고정값은 그대로여야 한다.
 """
 
@@ -8,7 +8,7 @@ import pytest
 
 from app.features.ai_assistant import agents
 from evals.agent_eval import case_files as cf
-from evals.agent_eval import dev_cases, gen_cases, runner, todo_routing_cases, todo_routing_scripts
+from evals.agent_eval import dev_cases, gen_cases, todo_routing_cases, todo_routing_scripts
 from evals.agent_eval.dev_cases import file_sha256
 from tests.agent_eval.runner_support import run
 
@@ -120,9 +120,3 @@ def test_asking_the_other_list_s_agent_too_is_a_double_lookup_failure(by_id, cas
 
 def todo_routing_cases_scripts_violating(case_id):
     return {case_id: todo_routing_scripts.VIOLATING[case_id]}
-
-
-# ---------- 실호출 게이트는 이 사례를 거부한다(완화하지 않았다) ----------
-def test_the_real_gate_still_refuses_these_cases_because_they_are_not_in_an_approved_list(items):
-    with pytest.raises(runner.RunnerRefused, match="커밋된 dev 목록에 없는 사례"):
-        runner.verify_committed(items, "dev")
