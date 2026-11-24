@@ -17,7 +17,7 @@ from app.shared.rate_limit import FailureLimiter
 
 from . import photo_check_repository as checks
 from . import repository as repo
-from . import service
+from . import service, timeline_features, timeline_grouping
 from .models import FAMILY
 from .schemas import (
     LibraryStateOut,
@@ -213,6 +213,12 @@ def exclude_from_timeline(
         uploader_id, room_kind, alive = ctx
         if uploader_id != user.id or room_kind != FAMILY or not alive:
             raise not_found("사진")
+        row = checks.get(db, group_id, attachment_id)
+        if row is not None and row.status in checks.AUTO_CANDIDATE_STATUSES:
+            # 자동 판별이 확정하지 않은 사진은 분석을 통과해 타임라인에 보이는 자동 후보일 때만 뺄 수 있다(보이지 않는 사진은 뺄 것이 없다)
+            found = timeline_features.load(attachment_id)
+            if found is None or not found.is_candidate:
+                raise ApiError(409, "not_in_timeline", "타임라인에 있는 사진만 뺄 수 있어요")
         outcome = checks.exclude_photo(db, group_id, attachment_id, user.id)
     except SQLAlchemyError:
         db.rollback()
@@ -247,26 +253,62 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
     _rate(user.id, "timeline", TIMELINE_LIMIT)
     cursor = _decode_cursor(before) if before else None
     try:
-        rows = checks.list_timeline(db, group_id, limit + 1, cursor)
+        auto_ids = checks.list_auto_candidate_ids(db, group_id, timeline_features.WINDOW_CAP)
+        # 분석 결과(캐시)만 읽는다. 분석 전·실패 사진은 자동 후보가 아니고, 분석은 뒤에서 한 번에 몇 장씩만 맡긴다(요청은 기다리지 않는다)
+        state = timeline_features.classify_candidates(auto_ids)
+        rows = checks.list_timeline(
+            db, group_id, timeline_features.WINDOW_CAP, None, set(state.eligible)
+        )
     except SQLAlchemyError:
         db.rollback()
         raise _unavailable() from None
-    page = rows[:limit]
+    # 같은 날 비슷한 사진·같은 업로드 묶음을 한 묶음으로(묶음은 가장 이른 시각 자리에 모인다), 쪽 나누기는 묶은 뒤에 한다
+    confirmed_embeddings = {row[0]: timeline_features.load(row[0]) for row in rows}
+    assigns = timeline_grouping.group_items(
+        [
+            timeline_grouping.GroupItem(
+                attachment_id=row[0],
+                display_at=_utc(row[2]),
+                batch_id=row[5],
+                embedding=(
+                    confirmed_embeddings[row[0]].embedding if confirmed_embeddings[row[0]] else None
+                ),
+            )
+            for row in rows
+        ]
+    )
+    ordered = sorted(
+        rows,
+        key=lambda row: (assigns[row[0]].display_at, row[1]),
+        reverse=True,
+    )
+    if cursor is not None:
+        c_at, c_id = cursor
+        ordered = [row for row in ordered if (assigns[row[0]].display_at, row[1]) < (c_at, c_id)]
+    page = ordered[:limit]
     return TimelineOut(
         items=[
             TimelinePhotoOut(
                 attachment_id=att_id,
                 message_id=message_id,
                 thumb_url=f"/family-chat/photos/{att_id}?size=thumb",
-                display_at=_utc(display_at),
+                display_at=assigns[att_id].display_at,
                 taken_at=taken_at,
                 created_at=created_at,
-                batch_id=batch_id,
+                batch_id=assigns[att_id].key,
                 mine=uploader_id == user.id,
+                group_kind=assigns[att_id].kind,
+                confirmed=att_id not in state.eligible,
             )
-            for att_id, message_id, display_at, taken_at, created_at, batch_id, uploader_id in page
+            for att_id, message_id, _display_at, taken_at, created_at, _batch_id, uploader_id in page
         ],
-        next_before=(_encode_cursor(page[-1][2], page[-1][1]) if len(rows) > limit else None),
+        next_before=(
+            _encode_cursor(assigns[page[-1][0]].display_at, page[-1][1])
+            if len(ordered) > limit
+            else None
+        ),
+        analyzing=state.analyzing,
+        analysis_failed=state.failed,
     )
 
 

@@ -29,7 +29,7 @@ from app.shared.errors import ApiError, bad_request, not_found
 from app.shared.llm import consent_gate
 from app.shared.rate_limit import FailureLimiter
 
-from . import chat_push, photo_check_service, service
+from . import chat_push, photo_check_service, service, timeline_features
 from . import repository as repo
 from .models import FAMILY, Message, MessageAttachment
 from .schemas import MessageOut, PhotoRecheckOut
@@ -312,6 +312,9 @@ def send_photo(
     ):  # 가족 전체방 사진만: 문서를 찍은 사진이면 가족 문서함에 자동 등록한다(판별·읽기는 뒤에서, 실패해도 전송은 그대로)
         # 업로드 원본(EXIF·촬영 위치가 남아 있다)이 아니라 서버가 다시 만든 사본(메타데이터 없음, 긴 변 1600px)을 넘긴다: 문서함 원본으로 가족에게 내려가기 때문
         chat_library.photo_posted(group_id, user.id, attachment.id, full)
+        timeline_features.schedule(
+            [attachment.id]
+        )  # 타임라인 후보 분석(문서 margin·임베딩)을 뒤에서 한 장씩(외부 호출 없음, 문서함 등록과 별개). 못 맡겨도 다음 타임라인 조회가 다시 맡긴다
     return service.message_out(message, user.name, attachment)
 
 

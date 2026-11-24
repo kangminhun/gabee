@@ -267,7 +267,11 @@ def exclude_photo(
         if row.status == EXCLUDED:
             db.commit()
             return "already"
-        if row.status != PHOTO:
+        excludable = (
+            PHOTO,
+            *AUTO_CANDIDATE_STATUSES,
+        )  # 확인된 사진과, 분석을 통과해 자동 후보로 보이는 사진(문서·뺀 사진은 아니다)
+        if row.status not in excludable:
             db.commit()
             return "not_in_timeline"
         result = db.execute(
@@ -275,7 +279,7 @@ def exclude_photo(
             .where(
                 ChatPhotoCheck.attachment_id == attachment_id,
                 ChatPhotoCheck.group_id == group_id,
-                ChatPhotoCheck.status == PHOTO,
+                ChatPhotoCheck.status == row.status,
             )
             .values(status=EXCLUDED, source=MANUAL, last_error=None, checked_at=now)
             .execution_options(synchronize_session=False)
@@ -286,7 +290,7 @@ def exclude_photo(
                 group_id,
                 attachment_id,
                 actor_user_id,
-                PHOTO,
+                row.status,
                 EXCLUDED,
                 REASON_UPLOADER_REMOVED,
                 now,
@@ -472,24 +476,64 @@ def list_review(
     return [(r[0], r[1], r[2], r[3], r[4]) for r in rows], int(total)
 
 
+AUTO_CANDIDATE_STATUSES = (
+    PENDING,
+    UNSURE,
+    FAILED,
+)  # 자동 판별이 확정하지 못한 줄: 타임라인 분석(문서 margin)을 통과하면 자동 후보가 된다
+
+
+def list_auto_candidate_ids(db: Session, group_id: str, limit: int) -> list[str]:
+    """타임라인 자동 후보가 될 수 있는 사진 id(최신 `limit` 장): 가족 전체방의 살아 있는 이미지 첨부이고 판별 줄이 자동(`auto`)의
+    pending·unsure·failed 인 것. 문서(`document`)·직접 확인(`photo`)·뺀(`excluded`) 줄과 수동 줄은 포함하지 않는다(뺀 사진이 다시 나오지 않는다)."""
+    stmt = (
+        _review_base(select(ChatPhotoCheck.attachment_id))
+        .where(
+            ChatPhotoCheck.group_id == group_id,
+            MessageAttachment.group_id == group_id,
+            Message.deleted_at.is_(None),
+            ChatRoom.kind == FAMILY,
+            MessageAttachment.kind == "image",
+            ChatPhotoCheck.status.in_(AUTO_CANDIDATE_STATUSES),
+            ChatPhotoCheck.source == AUTO,
+        )
+        .order_by(MessageAttachment.created_at.desc(), Message.id.desc())
+        .limit(limit)
+    )
+    return list(db.scalars(stmt))
+
+
 def list_timeline(
     db: Session,
     group_id: str,
     limit: int,
     before: tuple[datetime, int] | None = None,
+    extra_ids: set[str] | None = None,
 ) -> list[tuple[str, int, datetime, datetime | None, datetime, str | None, str]]:
-    """가족 타임라인: 일반 사진(`photo`)으로 확인된 가족 전체방 사진만. 줄이 없거나 pending·unsure·failed·document·excluded 면 나오지
-    않는다(fail-closed). (attachment_id, message_id, display_at, taken_at, created_at, batch_id, uploader_id) 를 최신순으로.
+    """가족 타임라인: 일반 사진(`photo`)으로 확인된 가족 전체방 사진과, `extra_ids`(문서 후보가 아닌 분석 완료 자동 후보)만. 줄이 없거나
+    pending·unsure·failed(extra 가 아닌 것)·document·excluded 면 나오지 않는다(fail-closed).
+    (attachment_id, message_id, display_at, taken_at, created_at, batch_id, uploader_id) 를 최신순으로.
     `display_at` 은 촬영일(없으면 보낸 시각)이고, 같은 `batch_id` 묶음은 보이는 사진 중 가장 이른 값으로 맞춘다(Q4).
     `before` 는 이전 쪽 마지막 (display_at, message_id). 조회 오류는 삼키지 않는다(호출한 쪽이 503 으로 답한다)."""
     own_at = func.coalesce(MessageAttachment.taken_at, MessageAttachment.created_at)
+    visible = ChatPhotoCheck.status == PHOTO
+    if extra_ids:
+        # 자동 후보는 자동(auto)의 미확정 줄일 때만(그 사이 업로더가 뺐거나 문서로 바뀌었으면 즉시 빠진다)
+        visible = or_(
+            visible,
+            and_(
+                ChatPhotoCheck.attachment_id.in_(extra_ids),
+                ChatPhotoCheck.status.in_(AUTO_CANDIDATE_STATUSES),
+                ChatPhotoCheck.source == AUTO,
+            ),
+        )
     where = [
         ChatPhotoCheck.group_id == group_id,
         MessageAttachment.group_id == group_id,
         Message.deleted_at.is_(None),
         ChatRoom.kind == FAMILY,
         MessageAttachment.kind == "image",
-        ChatPhotoCheck.status == PHOTO,
+        visible,
     ]
     batch_min = (
         _review_base(
