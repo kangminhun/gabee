@@ -64,6 +64,8 @@ export default function useFamilyTimeline() {
     next: state.next,
     hasMore: state.next != null,
     loadingMore: state.loadingMore,
+    analyzing: state.analyzing,
+    analysisFailed: state.analysisFailed,
     loadMore,
     retry: loadFirst,
     remove,

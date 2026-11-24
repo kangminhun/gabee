@@ -16,9 +16,13 @@ import {
   EXCLUDE_LABEL,
   EXCLUDING_LABEL,
   ORIGINAL_LABEL,
+  REFRESH_LABEL,
+  SIMILAR_LABEL,
+  TIMELINE_ANALYZING,
   TIMELINE_EMPTY,
   TIMELINE_EMPTY_HINT,
   TIMELINE_TITLE,
+  analysisNotice,
   buildTimelineRows,
   canExclude,
   photoCaption,
@@ -148,6 +152,14 @@ export default function FamilyTimelineScreen() {
         <Button label="다시 시도" onPress={list.loadMore} />
       </View>
     );
+  } else if (kind === "analyzing") {
+    body = (
+      <View style={styles.center}>
+        <Text style={styles.emptyText}>{TIMELINE_ANALYZING}</Text>
+        <Text style={styles.hintText}>{analysisNotice(list)}</Text>
+        <Button label={REFRESH_LABEL} onPress={list.retry} />
+      </View>
+    );
   } else if (kind === "empty") {
     body = (
       <View style={styles.center}>
@@ -160,6 +172,14 @@ export default function FamilyTimelineScreen() {
       <FlatList
         data={rows}
         keyExtractor={(row) => row.key}
+        ListHeaderComponent={
+          analysisNotice(list) ? (
+            <View style={styles.analysis} accessibilityLiveRegion="polite">
+              <Text style={styles.analysisText}>{analysisNotice(list)}</Text>
+              <Button label={REFRESH_LABEL} onPress={list.retry} />
+            </View>
+          ) : null
+        }
         renderItem={({ item: row }) => {
           if (row.type === "month") {
             return (
@@ -172,6 +192,11 @@ export default function FamilyTimelineScreen() {
           return (
             <View style={styles.bundleRow}>
               <BundleCard photos={row.photos} width={cardWidth} onOpen={(i) => openBundle(row, i)} />
+              {row.similar ? (
+                <Text style={styles.similar}>
+                  {SIMILAR_LABEL} {row.photos.length}장
+                </Text>
+              ) : null}
             </View>
           );
         }}
@@ -231,6 +256,9 @@ const styles = StyleSheet.create({
   month: { ...font.section, color: colors.text, paddingHorizontal: spacing.lg, paddingTop: spacing.xl, paddingBottom: spacing.xs },
   day: { ...font.bodyStrong, color: colors.textSub, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xs },
   bundleRow: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  similar: { ...font.caption, color: colors.textMuted, paddingTop: spacing.xs },
+  analysis: { alignItems: "center", gap: spacing.sm, padding: spacing.md, backgroundColor: colors.honeySoft },
+  analysisText: { ...font.caption, color: colors.textSub, textAlign: "center" },
   footer: { alignItems: "center", gap: spacing.sm, padding: spacing.lg },
   notice: { alignSelf: "stretch", alignItems: "center", paddingVertical: spacing.sm, backgroundColor: colors.honeySoft },
   noticeText: { ...font.caption, color: colors.textSub },
