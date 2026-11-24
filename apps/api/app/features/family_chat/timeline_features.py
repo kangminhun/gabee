@@ -31,7 +31,7 @@ MAX_QUEUE = (
     100  # 인스턴스 전체에서 분석을 기다리는 사진 수 상한(넘으면 거절하고 다음 조회 때 다시 맡긴다)
 )
 RETRY_FAILED_AFTER = 600.0  # 분석 실패 뒤 다시 시도하기까지 초
-WINDOW_CAP = 1500  # 한 번에 훑는 최근 후보 사진 수 상한(요청이 무한정 무거워지지 않게)
+WINDOW_CAP = 3000  # 한 번에 훑는 최근 사진 수 상한(요청이 무한정 무거워지지 않게). 이보다 오래된 사진은 이 MVP 의 타임라인에 나오지 않는다(한계)
 _CACHE_MAX = 4000  # 메모리에 두는 임베딩 수(가족 여러 곳의 최근 사진)
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="timeline-sig")
