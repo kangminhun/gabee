@@ -219,6 +219,17 @@ def test_the_gate_refuses_when_the_pins_do_not_match(todo_items, monkeypatch):
         runner.verify_committed(todo_items, "dev")
 
 
+def test_a_file_whose_ids_differ_from_the_allow_list_is_refused_even_if_the_pins_pass(
+    todo_items, monkeypatch
+):
+    """허용 id 목록은 고정값 검사와 별도로 본다(고정값 검사가 통과하도록 꾸며도 파일의 id 집합이 목록과 다르면 거부한다)."""
+    extra = new_case("s-todo-03-extra-01", split="dev")
+    monkeypatch.setattr(case_files, "load_cases", lambda path, split: [*todo_items, extra])
+    monkeypatch.setattr(todo_routing_cases, "check_pins", lambda *a, **k: [])
+    with pytest.raises(RunnerRefused, match="허용 목록과 다르다"):
+        runner.committed_todo_rows()
+
+
 def test_an_id_overlap_with_official_or_other_approved_cases_is_refused(todo_items, monkeypatch):
     official_row = {"id": IDS[0]}
     monkeypatch.setattr(runner, "_official_dev_ids", lambda: [official_row])
