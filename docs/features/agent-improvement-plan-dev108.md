@@ -127,3 +127,9 @@
   3. 소통 Agent 가 `source=chat` 으로 등록된 할 일(`list_todos` 의 `from_chat_analysis`)을 미등록 후보처럼 표현
   4. 일정 Agent 답에 요청하지 않은 '보낸 부탁' 정보가 포함
 - 병합 전 PostgreSQL 검증(로컬 Docker 격리 환경)과 CI 상태는 #535 본문에 기록했다.
+
+#### 8-5-3. 진행 상태 (2026-11-24 저녁)
+
+- **#535 병합 완료**(merge commit `b669a036`, `release/1.4`): 메인 `PROMPT_NOTE` 의 할 일 조회 라우팅 지침. 근거: `compound-03` 실모델 3/3, 할 일 라우팅 회귀 6/6(국소 검증), FULL 8414 passed(기존 실패 `test_migration_risk` 1건만), PostgreSQL 격리 검증 통과. GitHub Actions 는 결제 문제로 시작되지 못했고(PASS 로 기록하지 않음) 로컬 대체 검증으로 병합했다. 기존 문제 #526 과 Actions 결제 문제는 이 작업과 별도 이슈로 관리한다.
+- **#538**: base 를 `release/1.4` 로 재지정하고 최신 `release/1.4`(`b669a036`)를 병합했다. #538 고유 변경은 10개 파일이고 #535 와 겹치는 파일은 없다. `real_gate`·`preflight`·`cli`·`cost`·`scoring`·`env` 와 공식 dev 사례 파일은 바꾸지 않았다. FULL 8452 passed, 1 failed(기존 `test_migration_risk`), 게이트·핀·통제 시험 통과.
+- **11월 27일 마감 기준 우선순위**: 필수 — #538 정리, 최종 dev 108 통합 평가(계획·실행)와 기준선 대비 결과 정리. 권장 — `care-02` C1, `isolation-01` 최소 개선(메인 프롬프트만, 한 PR 로 묶어 핀 재고정을 한 번만). 여유가 있을 때만 — `toolfail-03` 추가 조회, 기타 기술 부채. 최종 통합 평가에 필요한 시간(약 1시간 10분)과 비용을 먼저 확보한다.
