@@ -228,3 +228,50 @@ def test_a_real_model_scores_a_synthetic_page_above_a_plain_sky():
     sky_out = io.BytesIO()
     sky.save(sky_out, format="JPEG")
     assert scorer.score(out.getvalue()) > scorer.score(sky_out.getvalue())
+
+
+def _model_dir(tmp_path):
+    (tmp_path / siglip_margin.MODEL_FILE).write_bytes(b"x")
+    (tmp_path / siglip_margin.HEAD_FILE).write_text("{}", encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_startup_warns_when_the_switch_is_off_because_document_registration_stops(
+    tmp_path, monkeypatch, caplog
+):
+    """서버는 로그 설정이 없어 WARNING 이상만 남는다. 판별 스위치가 꺼져 있으면(모델이 있어도) 모든 사진이 unsure 가 되어
+    문서 사진 자동 등록이 멈추므로 WARNING 으로 알려야 운영에서 잘못된 환경변수를 알아챌 수 있다."""
+    from app.shared.config import settings
+
+    monkeypatch.setattr(settings, "photo_classify_model_dir", _model_dir(tmp_path))
+    monkeypatch.setattr(settings, "photo_classify_siglip", False)
+    with caplog.at_level("WARNING", logger=siglip_margin.logger.name):
+        assert siglip_margin.log_model_status() == "present"
+    assert any(
+        r.levelname == "WARNING" and "PHOTO_CLASSIFY_SIGLIP" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_startup_warns_when_the_model_is_missing_even_with_the_switch_off(
+    tmp_path, monkeypatch, caplog
+):
+    from app.shared.config import settings
+
+    monkeypatch.setattr(settings, "photo_classify_model_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "photo_classify_siglip", False)
+    with caplog.at_level("WARNING", logger=siglip_margin.logger.name):
+        assert siglip_margin.log_model_status() == "missing"
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def test_startup_is_quiet_when_the_model_is_present_and_the_switch_is_on(
+    tmp_path, monkeypatch, caplog
+):
+    from app.shared.config import settings
+
+    monkeypatch.setattr(settings, "photo_classify_model_dir", _model_dir(tmp_path))
+    monkeypatch.setattr(settings, "photo_classify_siglip", True)
+    with caplog.at_level("WARNING", logger=siglip_margin.logger.name):
+        assert siglip_margin.log_model_status() == "present"
+    assert not [r for r in caplog.records if r.levelno >= 30]
