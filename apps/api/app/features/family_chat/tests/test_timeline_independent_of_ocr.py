@@ -1,8 +1,9 @@
 """가족 타임라인은 기존 OCR·문서함 판정(`chat_photo_checks`)에 갇히지 않는다(2026-11-26 결함 수정).
 
 배경: 업로드 직후 OCR 이 일상 사진을 `document`(자동)로 적으면 타임라인에서 사라지고, 업로더가 `/check` 로 되돌릴 수도 없었다(document→photo 차단).
-규칙(타임라인 전용): SigLIP2 margin > 5 → 자동 포함 제외, ≤ 5 → 자동 후보(OCR 이 document 로 적은 자동 줄도), 분석 실패·분석 전 → 보류,
-업로더의 명시적 제외·포함은 모델 결과보다 우선하고 **문서함 판정 줄(`chat_photo_checks`)을 바꾸지 않는다**(선택은 이력 줄로만 영속).
+규칙(타임라인 전용, 2026-11-25 분석 범위 축소 — ADR 0026): 문서(`document`) 줄은 자동 분석·자동 후보가 아니다(예전 OCR 이 적은 자동 줄도).
+업로더가 직접 넣으면(timeline-include) 보이고, 업로더의 명시적 제외·포함은 **문서함 판정 줄(`chat_photo_checks`)을 바꾸지 않는다**(선택은 이력 줄로만 영속).
+자동 후보는 판별이 끝난 애매(unsure) 줄만이고 SigLIP2 margin ≤ 5·분석 성공일 때만 보인다.
 사람이 문서로 저장한(manual) 줄은 자동 후보가 아니다. 외부 AI 호출은 대역이 막는다(autouse `_isolated`: 부르면 시험 실패).
 분석 함수는 대역이라 정확도를 평가하지 않는다: 규칙이 설계대로 동작하는지만 본다."""
 
@@ -76,17 +77,26 @@ def _scene_ocr_document(client, headers, margin=-3.0, source="auto") -> str:
     return att
 
 
-# 1·2·3 OCR 이 일상 사진을 document 로 잘못 분류 → SigLIP2 는 후보 → 타임라인에 표시(문서함 판정 줄은 그대로)
-def test_a_scene_photo_the_ocr_called_a_document_is_shown_by_the_independent_timeline_rule(
-    client, family
+# 1·2·3 문서 줄은 margin 이 낮아도 자동 후보가 아니다 → 업로더가 직접 넣으면 보인다(문서함 판정 줄은 그대로)
+def test_an_auto_document_row_is_not_an_automatic_candidate_even_with_a_low_margin(
+    client, family, monkeypatch
 ):
     a, _, _ = family
-    att = _scene_ocr_document(client, a)
+    scheduled = []
+    monkeypatch.setattr(tf, "schedule", lambda ids: scheduled.append(list(ids)) or 0)
+    att = _scene_ocr_document(
+        client, a
+    )  # 예전 OCR 이 문서로 적은 장면 사진(분석 결과는 일반 사진 쪽)
     before = _row(att)
-    items = _shown(client, a)
-    assert att in items and items[att]["confirmed"] is False  # 자동 후보로 보인다
+    assert att not in _shown(client, a)  # 문서 줄은 자동 분석·자동 노출 범위 밖
+    assert not any(att in ids for ids in scheduled)  # 분석을 맡기지도 않는다
     assert _row(att) == before and before[:2] == ("document", "auto")  # 문서함 판정은 읽기만 했다
     assert _events(att) == []
+    r = client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=a)
+    assert r.status_code == 200, r.text
+    items = _shown(client, a)
+    assert att in items and items[att]["confirmed"] is True  # 업로더의 명시적 포함으로만 보인다
+    assert _row(att) == before
 
 
 # 9 실제 문서 이미지의 자동 포함 방지
@@ -98,18 +108,20 @@ def test_a_real_document_image_is_not_automatically_included_even_if_ocr_agrees(
     assert att not in _shown(client, a)
 
 
-def test_a_document_row_waits_while_the_analysis_is_pending_or_failed(client, family):
+def test_document_pending_and_failed_rows_are_neither_analyzed_nor_counted(client, family):
+    """분석 범위 밖(문서·판별 대기·판별 실패) 줄은 분석 전·실패 수에도 세지 않는다(정리 중으로 보이지 않는다)."""
     a, _, _ = family
-    pending = _send(client, a)
+    doc = _send(client, a)
+    _taken(doc, BASE_DAY)
+    _ocr_says_document(doc)
+    pending = _send(client, a, judged=None)  # 문서함 판별이 아직 끝나지 않았다
     _taken(pending, BASE_DAY)
-    _ocr_says_document(pending)
-    failed = _send(client, a)
+    failed = _send(client, a, judged="failed")  # 문서함 판별 실패
     _taken(failed, BASE_DAY)
-    _ocr_says_document(failed)
-    tf._write_atomic(tf._fail_path(failed), '{"kind": "ModelDirMissing", "at": 9e12}')
+    tf._write_atomic(tf._fail_path(doc), '{"kind": "ModelDirMissing", "at": 9e12}')
     body = _timeline(client, a)
     assert body["items"] == []
-    assert body["analyzing"] == 1 and body["analysis_failed"] == 1  # 보류: 숨기되 사용자에게 알린다
+    assert body["analyzing"] == 0 and body["analysis_failed"] == 0
 
 
 def test_a_document_the_family_saved_by_hand_is_never_an_automatic_candidate(client, family):
@@ -123,13 +135,22 @@ def test_the_uploader_excludes_it_and_it_never_comes_back(client, family):
     a, _, _ = family
     att = _scene_ocr_document(client, a)
     before = _row(att)
+    # 문서 줄은 자동으로 보이지 않으므로 뺄 것이 없다(409). 업로더가 넣은 뒤에만 뺄 수 있다
+    assert client.post(f"/family-chat/photos/{att}/exclude", headers=a).status_code == 409
+    assert (
+        client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=a).status_code
+        == 200
+    )
     assert client.post(f"/family-chat/photos/{att}/exclude", headers=a).status_code == 200
     assert att not in _shown(client, a)
     assert _row(att) == before  # 문서함 판정 줄(status/source/last_error/checked_at)이 그대로다
-    assert _events(att) == [("document", "tl_exclude", "timeline_exclude")]
-    # 같은 요청 반복: 200, 이력은 그대로 한 줄
+    assert _events(att) == [
+        ("document", "tl_include", "timeline_include"),
+        ("document", "tl_exclude", "timeline_exclude"),
+    ]
+    # 같은 요청 반복: 200, 이력은 늘지 않는다
     assert client.post(f"/family-chat/photos/{att}/exclude", headers=a).status_code == 200
-    assert len(_events(att)) == 1
+    assert len(_events(att)) == 2
     # 재분석(모델이 같은 결과를 다시 냄)·재시작 뒤에도 안 나온다
     _put(att, -9.0, SCENE)
     assert tf.analyze_attachment(att) in (True, False)
@@ -185,7 +206,7 @@ def test_an_explicit_include_beats_the_model_even_for_a_document_looking_photo(c
 
 def test_an_explicit_exclude_beats_a_candidate_model_result(client, family):
     a, _, _ = family
-    att = _send(client, a)  # OCR 줄이 pending 인 일반 후보
+    att = _send(client, a)  # 판별이 끝난 애매(unsure) 줄의 일반 후보
     _taken(att, BASE_DAY)
     _put(att, -3.0, SCENE)
     assert att in _shown(client, a)
@@ -204,13 +225,13 @@ def test_excluding_and_reincluding_an_auto_candidate_never_touches_the_judgement
     _taken(att, BASE_DAY)
     _put(att, -3.0, SCENE)
     assert client.post(f"/family-chat/photos/{att}/exclude", headers=a).status_code == 200
-    assert _row(att)[:2] == ("pending", "auto")
+    assert _row(att)[:2] == ("unsure", "auto")
     assert att not in _shown(client, a)
     assert (
         client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=a).status_code
         == 200
     )
-    assert _row(att)[:2] == ("pending", "auto")
+    assert _row(att)[:2] == ("unsure", "auto")
     assert att in _shown(client, a)
 
 
@@ -295,7 +316,13 @@ def test_only_the_uploader_in_the_same_family_can_change_the_timeline_choice(
         r = client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=who)
         assert r.status_code == 404
     assert _events(att) == []
-    assert att in _shown(client, a) and att in _shown(client, b)  # 같은 가족에게는 보인다
+    assert (
+        client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=a).status_code
+        == 200
+    )
+    assert att in _shown(client, a) and att in _shown(
+        client, b
+    )  # 업로더가 넣으면 같은 가족에게는 보인다
     assert att not in {
         i["attachment_id"] for i in client.get(TIMELINE, headers=other_family).json()["items"]
     }

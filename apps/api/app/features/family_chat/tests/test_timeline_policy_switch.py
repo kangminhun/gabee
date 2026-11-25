@@ -17,6 +17,7 @@ from app.features.family_chat.tests.test_timeline_mvp import (  # noqa: F401  (�
     _isolated,
     _put,
     _send,
+    _status_set,
     _taken,
     _timeline,
     similar_to,
@@ -214,17 +215,23 @@ def test_a_photo_excluded_from_ai_analysis_is_not_shown(client, family, real_con
     assert att not in _shown(client, a)
 
 
-def test_upload_schedules_analysis_only_when_switch_and_consent_allow(
+def test_a_just_uploaded_photo_waits_for_the_judgement_before_any_analysis(
     client, family, real_consent, monkeypatch
 ):
+    """판별 대기(pending) 사진은 동의가 있어도 업로드 때 분석하지 않는다. 판별이 끝나 애매(unsure)가 된 뒤 조회 때 맡긴다(ADR 0026 분석 범위)."""
     a, _, group = family
     calls = []
     monkeypatch.setattr(tf, "schedule", lambda ids: calls.append(list(ids)) or 0)
-    _send(client, a)
+    _send(client, a, judged=None)
     assert calls == []  # 동의 없음
     _memory_on(group["id"], _uid(client, a), monkeypatch)
-    att = _send(client, a)
-    assert [att] in calls
+    att = _send(client, a, judged=None)
+    assert not any(att in c for c in calls)  # 동의가 있어도 판별 대기 중에는 맡기지 않는다
+    _timeline(client, a)
+    assert not any(att in c for c in calls)  # 조회 때도 대기 줄은 범위 밖
+    _status_set(att, "unsure")  # 판별이 끝났다
+    _timeline(client, a)
+    assert any(att in c for c in calls)
 
 
 # ---------- 철회·비활성화·분석 제외 때 파생 데이터 삭제 ----------
@@ -437,8 +444,40 @@ def test_excluding_an_auto_candidate_keeps_the_judgement_row(
     with SessionLocal() as db:
         row = db.get(ChatPhotoCheck, att)
         after = (row.status, row.source)
-    assert after == before == ("pending", "auto")  # 판별 줄은 그대로(선택은 이력 줄)
+    assert after == before == ("unsure", "auto")  # 판별 줄은 그대로(선택은 이력 줄)
     assert att not in _shown(client, a)
     r = client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=a)
     assert r.status_code == 200
     assert att in _shown(client, a)
+
+
+# ---------- 분석 범위(ADR 0026, 2026-11-25 축소): photo·자동 unsure 만, document·pending·failed 제외 ----------
+def test_a_failed_judgement_row_is_never_an_automatic_candidate(
+    client, family, real_consent, monkeypatch
+):
+    a, _, group = family
+    _memory_on(group["id"], _uid(client, a), monkeypatch)
+    att = _send(client, a, judged="failed")
+    _taken(att, BASE_DAY)
+    _put(att, -3.0, unit(BASE))  # 예전 분석 결과가 남아 있어도
+    body = _timeline(client, a)
+    assert att not in {i["attachment_id"] for i in body["items"]}
+    assert body["analyzing"] == 0 and body["analysis_failed"] == 0
+
+
+def test_the_write_guard_drops_a_photo_that_became_a_document_while_queued(
+    client, family, real_consent, monkeypatch
+):
+    from app.shared import image_features
+
+    a, _, group = family
+    _memory_on(group["id"], _uid(client, a), monkeypatch)
+    att = _send(client, a)  # 판별이 끝난 애매(unsure)
+
+    def analyzer(data):
+        _status_set(att, "document")  # 분석하는 사이 문서함 판별이 문서로 바뀌었다
+        return -3.0, unit(BASE)
+
+    image_features.register_analyzer(analyzer)
+    assert tf.analyze_attachment(att) is False
+    assert not tf._sig_path(att).exists()

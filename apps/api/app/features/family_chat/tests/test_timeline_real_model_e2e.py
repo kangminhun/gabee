@@ -16,7 +16,7 @@ from app.features.ai_assistant.ingest import siglip_margin
 from app.features.family_chat import photo_check_service as pcs
 from app.features.family_chat import photo_service as ps
 from app.features.family_chat import timeline_features as tf
-from app.features.family_chat.models import MessageAttachment
+from app.features.family_chat.models import ChatPhotoCheck, MessageAttachment
 from app.shared import chat_library, photo_analysis_consent
 from app.shared.config import settings
 from app.shared.db import SessionLocal
@@ -56,7 +56,14 @@ def _upload(client, headers, data: bytes, name="a.jpg") -> str:
         "/family-chat/photos", files={"file": (name, data, "image/jpeg")}, headers=headers
     )
     assert r.status_code == 201, r.text
-    return r.json()["attachment"]["id"]
+    att = r.json()["attachment"]["id"]
+    # 시험에서는 문서함 판별이 돌지 않아 대기(pending)로 남는다: 판별이 끝나 애매(unsure)가 된 상태로 둔다(타임라인 자동 분석 범위, ADR 0026).
+    # 문서 사진을 숨기는 것은 이 시험에서 타임라인의 SigLIP2 margin 규칙이 맡는다(실제 서비스에서는 판별이 먼저 document 로 적어 범위 밖이 된다).
+    with SessionLocal() as db:
+        row = db.get(ChatPhotoCheck, att)
+        row.status, row.source = "unsure", "auto"
+        db.commit()
+    return att
 
 
 def _jpeg(path: Path, scale=1.0) -> bytes:

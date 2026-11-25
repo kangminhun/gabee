@@ -218,8 +218,12 @@ def exclude_from_timeline(
         row = checks.get(db, group_id, attachment_id)
         choice = checks.timeline_choices(db, group_id).get(attachment_id)
         auto_row = row is not None and row.source == checks.AUTO
-        auto_judged = auto_row and (
-            row.status == checks.DOCUMENT or row.status in checks.AUTO_CANDIDATE_STATUSES
+        # 자동 판별 줄(문서·대기·애매·실패)은 어떤 경우에도 판정 줄을 덮지 않고 이력 줄로만 선택을 적는다
+        auto_judged = auto_row and row.status in (
+            checks.DOCUMENT,
+            checks.PENDING,
+            checks.UNSURE,
+            checks.FAILED,
         )
         if row is not None and (row.status == checks.DOCUMENT or choice is not None or auto_judged):
             # 문서 줄·자동 판별 줄(애매·대기·실패)·이미 수동 선택을 쓰는 사진: 판별 상태 줄(문서함 판정)은 건드리지 않고 타임라인 선택(이력 줄)만 적는다
@@ -227,8 +231,8 @@ def exclude_from_timeline(
             if choice == checks.TIMELINE_EXCLUDE:
                 return PhotoExcludeOut(status="excluded", source="manual")
             shown = choice == checks.TIMELINE_INCLUDE
-            if not shown and auto_judged:
-                # 자동 판별 줄은 분석을 통과해 타임라인에 보이는 자동 후보일 때만 뺄 수 있다(보이지 않는 사진은 뺄 것이 없다)
+            if not shown and auto_judged and row.status in checks.AUTO_CANDIDATE_STATUSES:
+                # 자동 후보(애매)는 분석을 통과해 타임라인에 보일 때만 뺄 수 있다(보이지 않는 사진은 뺄 것이 없다). 문서·대기·실패 줄은 자동 후보가 아니다
                 shown = _auto_visible(db, group_id, attachment_id)
             if not shown:
                 raise ApiError(409, "not_in_timeline", "타임라인에 있는 사진만 뺄 수 있어요")
@@ -313,9 +317,14 @@ def _auto_visible(db: Session, group_id: str, attachment_id: str) -> bool:
 
 
 def schedule_after_upload(db: Session, group_id: str, uploader_id: str, attachment_id: str) -> None:
-    """업로드 직후 타임라인 분석을 뒤에서 맡긴다: 스위치와 ADR 0020 조건을 만족할 때만(아니면 아무것도 하지 않는다). 실패해도 던지지 않는다."""
+    """업로드 직후 타임라인 분석을 뒤에서 맡긴다: 스위치와 ADR 0020 조건을 만족하고, 판별이 이미 끝나 분석 범위(photo·자동 unsure)에 든 사진만.
+    방금 올린 사진은 보통 판별 대기(pending)라 맡기지 않는다(판별이 끝난 뒤 타임라인 조회 때 맡긴다, ADR 0026 분석 범위). 실패해도 던지지 않는다."""
     try:
-        if timeline_features.enabled() and _analysis_allowed(db, group_id, [attachment_id]):
+        if (
+            timeline_features.enabled()
+            and _in_analysis_scope(db, group_id, attachment_id)
+            and _analysis_allowed(db, group_id, [attachment_id])
+        ):
             timeline_features.schedule([attachment_id])
     except Exception as exc:  # noqa: BLE001  업로드를 깨지 않는다
         logger.warning("timeline schedule skipped error=%s", type(exc).__name__)
@@ -327,7 +336,23 @@ def _still_allowed(attachment_id: str) -> bool:
         group_id = checks.attachment_group(db, attachment_id)
         if group_id is None:
             return False  # 첨부가 지워졌다
+        if not _in_analysis_scope(db, group_id, attachment_id):
+            return False  # 그 사이 문서·실패·뺀 사진이 됐다(분석 범위 밖)
         return attachment_id in _analysis_allowed(db, group_id, [attachment_id])
+
+
+def _in_analysis_scope(db: Session, group_id: str, attachment_id: str) -> bool:
+    """ADR 0026 분석 범위: 업로더가 확인한 photo, 자동 판별 unsure, 업로더가 타임라인에 직접 넣은 사진. 문서·대기·실패·뺀 사진은 아니다."""
+    choice = checks.timeline_choices(db, group_id).get(attachment_id)
+    if choice == checks.TIMELINE_EXCLUDE:
+        return False
+    if choice == checks.TIMELINE_INCLUDE:
+        return True  # 업로더의 명시적 포함(같은 날 묶기용 분석만 쓰인다)
+    row = checks.get(db, group_id, attachment_id)
+    return row is not None and (
+        row.status == checks.PHOTO
+        or (row.status in checks.AUTO_CANDIDATE_STATUSES and row.source == checks.AUTO)
+    )
 
 
 def _encode_cursor(display_at: datetime, message_id: int) -> str:
@@ -386,33 +411,20 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
         if not timeline_features.enabled():
             # 스위치 꺼짐(기본, ADR 0026): 이미지 분석·자동 후보·유사 묶기가 없으므로 DB 커서로 바로 쪽을 나눈다(오래된 사진까지 끝까지 넘겨 본다)
             rows = checks.list_timeline(
-                db, group_id, limit + 1, cursor, None, include_ids, exclude_ids, None
+                db, group_id, limit + 1, cursor, None, include_ids, exclude_ids
             )
             return _plain_timeline(rows, limit, user)
-        auto_ids: list[str] = []
-        document_auto: list[str] = []
-        state = timeline_features.CandidateState({}, 0, 0)
-        if timeline_features.enabled():
-            # 자동 후보는 서버 스위치가 켜져 있을 때만(기본 꺼짐, ADR 0026). 꺼져 있으면 확인했거나 직접 넣은 사진만 보인다(D-8 유지)
-            auto_ids = [
-                a
-                for a in checks.list_auto_candidate_ids(db, group_id, timeline_features.WINDOW_CAP)
-                if a not in choices
-            ]
-            # 예전 판정(OCR 시절 포함)이 document(자동)로 적은 줄도 타임라인에서는 그 결과에 갇히지 않는다: SigLIP2 분석을 통과하면 후보다.
-            # 사람이 문서로 저장한(manual) 줄은 자동 후보가 아니다. 줄(문서함 판정)은 읽기만 하고 바꾸지 않는다.
-            document_auto = [
-                a
-                for a, source in checks.list_document_rows(
-                    db, group_id, timeline_features.WINDOW_CAP
-                )
-                if source == checks.AUTO and a not in choices
-            ]
-            allowed = _analysis_allowed(db, group_id, auto_ids + document_auto)  # ADR 0020 조건
-            auto_ids = [a for a in auto_ids if a in allowed]
-            document_auto = [a for a in document_auto if a in allowed]
-            # 분석 결과(캐시)만 읽는다. 분석 전·실패 사진은 자동 후보가 아니고, 분석은 뒤에서 한 번에 몇 장씩만 맡긴다(요청은 기다리지 않는다)
-            state = timeline_features.classify_candidates(auto_ids + document_auto)
+        # 스위치 켜짐(운영 승인 사항, ADR 0026): 자동 후보는 판별이 끝난 애매(unsure) 줄만 분석한다. 문서(document)·대기(pending)·실패(failed)·뺀 줄은
+        # 자동 분석하지 않는다(문서 줄은 업로더가 직접 넣어야 보인다). 분석 허용이 자동 공개의 안전성을 뜻하지는 않는다.
+        auto_ids = [
+            a
+            for a in checks.list_auto_candidate_ids(db, group_id, timeline_features.WINDOW_CAP)
+            if a not in choices
+        ]
+        allowed = _analysis_allowed(db, group_id, auto_ids)  # ADR 0020 조건
+        auto_ids = [a for a in auto_ids if a in allowed]
+        # 분석 결과(캐시)만 읽는다. 분석 전·실패 사진은 자동 후보가 아니고, 분석은 뒤에서 한 번에 몇 장씩만 맡긴다(요청은 기다리지 않는다)
+        state = timeline_features.classify_candidates(auto_ids)
         rows = checks.list_timeline(
             db,
             group_id,
@@ -421,7 +433,6 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
             set(state.eligible),
             include_ids,
             exclude_ids,
-            {a for a in document_auto if a in state.eligible},
         )
     except SQLAlchemyError:
         db.rollback()

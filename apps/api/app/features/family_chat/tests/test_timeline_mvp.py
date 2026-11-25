@@ -81,7 +81,9 @@ def _jpeg(color=(10, 120, 200)) -> bytes:
     return out.getvalue()
 
 
-def _send(client, headers, batch_id=None) -> str:
+def _send(client, headers, batch_id=None, judged: str | None = "unsure") -> str:
+    """사진을 올린다. 문서함 판별이 끝나 애매(`unsure`, 자동)로 적힌 상태로 둔다(SigLIP2 단독 판별에서 문서가 아닌 사진의 결과).
+    타임라인 자동 분석 범위는 판별이 끝난 unsure 뿐이다(ADR 0026). `judged=None` 이면 방금 올린 대기(pending) 상태 그대로 둔다."""
     r = client.post(
         PHOTOS,
         files={"file": ("a.jpg", _jpeg(), "image/jpeg")},
@@ -89,7 +91,17 @@ def _send(client, headers, batch_id=None) -> str:
         headers=headers,
     )
     assert r.status_code == 201, r.text
-    return r.json()["attachment"]["id"]
+    att = r.json()["attachment"]["id"]
+    if judged is not None:
+        _status_set(att, judged)
+    return att
+
+
+def _status_set(att: str, status: str, source: str = "auto") -> None:
+    with SessionLocal() as db:
+        row = db.get(ChatPhotoCheck, att)
+        row.status, row.source = status, source
+        db.commit()
 
 
 def _taken(att, when: datetime) -> None:
@@ -223,7 +235,7 @@ def test_an_excluded_candidate_never_comes_back_even_after_reanalysis_and_restar
     tf._inflight.clear()
     assert [i["attachment_id"] for i in _timeline(client, a)["items"]] == [keep]
     # 제외는 타임라인 선택(이력 줄)으로 남고, 자동 판별 줄(문서함 판정)은 바꾸지 않는다(ADR 0026: 타임라인 상태는 판정을 바꾸지 않는다)
-    assert (_status(gone).status, _status(gone).source) == ("pending", "auto")
+    assert (_status(gone).status, _status(gone).source) == ("unsure", "auto")
 
 
 def test_only_the_uploader_can_exclude_and_members_cannot_hide_others_photos(client, family):

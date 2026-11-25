@@ -349,24 +349,6 @@ def image_attachment_ids(db: Session, group_id: str, uploader_id: str | None = N
     return list(db.scalars(stmt))
 
 
-def list_document_rows(db: Session, group_id: str, limit: int) -> list[tuple[str, str]]:
-    """문서(`document`)로 적힌 가족 전체방 사진 (id, source) 최신 `limit` 장. 자동(OCR·AI) 줄이 타임라인 분석을 통과하면 자동 후보가 된다."""
-    stmt = (
-        _review_base(select(ChatPhotoCheck.attachment_id, ChatPhotoCheck.source))
-        .where(
-            ChatPhotoCheck.group_id == group_id,
-            MessageAttachment.group_id == group_id,
-            Message.deleted_at.is_(None),
-            ChatRoom.kind == FAMILY,
-            MessageAttachment.kind == "image",
-            ChatPhotoCheck.status == DOCUMENT,
-        )
-        .order_by(MessageAttachment.created_at.desc(), Message.id.desc())
-        .limit(limit)
-    )
-    return [(r[0], r[1]) for r in db.execute(stmt).all()]
-
-
 def exclude_photo(
     db: Session, group_id: str, attachment_id: str, actor_user_id: str, now: datetime | None = None
 ) -> str:
@@ -614,15 +596,14 @@ def list_review(
 
 
 AUTO_CANDIDATE_STATUSES = (
-    PENDING,
     UNSURE,
-    FAILED,
-)  # 자동 판별이 확정하지 못한 줄: 타임라인 분석(문서 margin)을 통과하면 자동 후보가 된다
+)  # 타임라인 자동 분석 대상(ADR 0026 분석 범위): 판별이 끝난 애매(unsure)만. pending 은 판별이 끝날 때까지 보류, failed·document·excluded 는 자동 분석하지 않는다.
+# 분석을 허용한다고 자동 공개가 안전하다는 뜻은 아니다: 자동 노출은 서버 스위치(기본 꺼짐)의 운영 승인 사항이다.
 
 
 def list_auto_candidate_ids(db: Session, group_id: str, limit: int) -> list[str]:
     """타임라인 자동 후보가 될 수 있는 사진 id(최신 `limit` 장): 가족 전체방의 살아 있는 이미지 첨부이고 판별 줄이 자동(`auto`)의
-    pending·unsure·failed 인 것. 문서(`document`)·직접 확인(`photo`)·뺀(`excluded`) 줄과 수동 줄은 포함하지 않는다(뺀 사진이 다시 나오지 않는다)."""
+    unsure 인 것. 대기(`pending`)·실패(`failed`)·문서(`document`)·직접 확인(`photo`)·뺀(`excluded`) 줄과 수동 줄은 포함하지 않는다."""
     stmt = (
         _review_base(select(ChatPhotoCheck.attachment_id))
         .where(
@@ -648,10 +629,9 @@ def list_timeline(
     extra_ids: set[str] | None = None,
     include_ids: set[str] | None = None,
     exclude_ids: set[str] | None = None,
-    document_ids: set[str] | None = None,
 ) -> list[tuple[str, int, datetime, datetime | None, datetime, str | None, str]]:
-    """가족 타임라인: 일반 사진(`photo`)으로 확인된 가족 전체방 사진과, `extra_ids`(문서 후보가 아닌 분석 완료 자동 후보)만. 줄이 없거나
-    pending·unsure·failed(extra 가 아닌 것)·document·excluded 면 나오지 않는다(fail-closed).
+    """가족 타임라인: 일반 사진(`photo`)으로 확인된 가족 전체방 사진, 업로더가 직접 넣은 사진(`include_ids`), `extra_ids`(분석을 통과한 자동 unsure 후보)만.
+    그 밖의 pending·unsure·failed·document·excluded 줄은 나오지 않는다(fail-closed, 문서 줄은 업로더가 넣어야만 보인다).
     (attachment_id, message_id, display_at, taken_at, created_at, batch_id, uploader_id) 를 최신순으로.
     `display_at` 은 촬영일(없으면 보낸 시각)이고, 같은 `batch_id` 묶음은 보이는 사진 중 가장 이른 값으로 맞춘다(Q4).
     `before` 는 이전 쪽 마지막 (display_at, message_id). 조회 오류는 삼키지 않는다(호출한 쪽이 503 으로 답한다)."""
@@ -661,12 +641,6 @@ def list_timeline(
         visible = and_(
             visible, ChatPhotoCheck.attachment_id.not_in(exclude_ids)
         )  # 업로더가 뺀 사진은 직접 확인한 사진도 숨긴다
-    if document_ids:
-        # 문서 줄의 자동 후보(분석 통과)만: 줄 자체(문서함 판정)는 바뀌지 않는다
-        visible = or_(
-            visible,
-            and_(ChatPhotoCheck.attachment_id.in_(document_ids), ChatPhotoCheck.status == DOCUMENT),
-        )
     if include_ids:
         visible = or_(
             visible, ChatPhotoCheck.attachment_id.in_(include_ids)
