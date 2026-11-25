@@ -314,13 +314,8 @@ def test_without_consent_a_document_photo_stays_in_the_chat_and_is_never_sent(
     assert scorer.calls == 1  # 판별은 로컬이라 한다
     assert claude_reads.calls == 0  # 사진은 외부로 나가지 않는다
     row = _check(att)
-    assert (
-        (row.status, row.source)
-        == (
-            "document",
-            "auto",
-        )
-    )  # 로컬 판별 결과는 그대로 적고(문서함 판정) 외부 읽기·문서함 등록만 보류한다(보안 A). 타임라인 노출은 별도 판정이다
+    # 문서로 판별돼도 동의가 없어 등록을 보류하면 unsure 로 적는다(ADR 0024): document 로 두면 업로더가 확인·재검사할 수 없다
+    assert (row.status, row.source) == ("unsure", "auto")
     assert _items(group["id"]) == []  # 자동 등록은 보류
 
 
