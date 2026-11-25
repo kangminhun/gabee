@@ -79,19 +79,23 @@ def model_files_status(folder: str | None) -> str:
 
 
 def log_model_status() -> str:
-    """서버가 시작할 때 사진 판별 모델 상태를 로그로 알린다(모델 없이 빌드된 이미지를 정상 배포로 오인하지 않게). 경로·사진 내용은 남기지 않는다."""
+    """서버가 시작할 때 사진 판별 모델 상태를 로그로 알린다(모델 없이 빌드된 이미지를 정상 배포로 오인하지 않게). 경로·사진 내용은 남기지 않는다.
+    서버는 로그 설정이 없어 WARNING 이상만 남으므로, 문서 사진 자동 등록이 멈추는 설정(스위치 꺼짐·모델 없음)은 모두 WARNING 으로 남긴다."""
     from app.shared.config import settings
 
     status = model_files_status(settings.photo_classify_model_dir)
-    if status == "present":
-        logger.info("photo model status=present siglip_switch=%s", settings.photo_classify_siglip)
+    if status == "present" and settings.photo_classify_siglip:
+        logger.info("photo model status=present siglip_switch=True")
     elif settings.photo_classify_siglip:
         logger.warning(
             "photo model status=%s: PHOTO_CLASSIFY_SIGLIP 가 켜져 있지만 모델이 없어 사진 판별이 모두 failed 가 된다",
             status,
         )
     else:
-        logger.info("photo model status=%s siglip_switch=False", status)
+        logger.warning(
+            "photo model status=%s: PHOTO_CLASSIFY_SIGLIP 가 꺼져 있어 가족방 사진이 모두 unsure 가 되고 문서 사진 자동 등록이 멈춘다",
+            status,
+        )
     return status
 
 
