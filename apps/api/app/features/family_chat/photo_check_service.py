@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.features.family_group.models import User
-from app.shared import chat_library
+from app.shared import chat_library, memory_hooks, photo_analysis_consent
 from app.shared.db import SessionLocal
 from app.shared.errors import ApiError, not_found
 from app.shared.rate_limit import FailureLimiter
@@ -223,8 +223,7 @@ def exclude_from_timeline(
                 return PhotoExcludeOut(status="excluded", source="manual")
             shown = choice == checks.TIMELINE_INCLUDE
             if not shown and row.status == checks.DOCUMENT and row.source == checks.AUTO:
-                found = timeline_features.load(attachment_id)
-                shown = found is not None and found.is_candidate
+                shown = _auto_visible(db, group_id, attachment_id)
             if not shown:
                 raise ApiError(409, "not_in_timeline", "타임라인에 있는 사진만 뺄 수 있어요")
             checks.set_timeline_choice(
@@ -233,8 +232,7 @@ def exclude_from_timeline(
             return PhotoExcludeOut(status="excluded", source="manual")
         if row is not None and row.status in checks.AUTO_CANDIDATE_STATUSES:
             # 자동 판별이 확정하지 않은 사진은 분석을 통과해 타임라인에 보이는 자동 후보일 때만 뺄 수 있다(보이지 않는 사진은 뺄 것이 없다)
-            found = timeline_features.load(attachment_id)
-            if found is None or not found.is_candidate:
+            if not _auto_visible(db, group_id, attachment_id):
                 raise ApiError(409, "not_in_timeline", "타임라인에 있는 사진만 뺄 수 있어요")
         outcome = checks.exclude_photo(db, group_id, attachment_id, user.id)
     except SQLAlchemyError:
@@ -294,6 +292,35 @@ def _confirm_response(outcome: str) -> PhotoCheckOut:
     raise not_found("사진")
 
 
+def _analysis_allowed(db: Session, group_id: str, attachment_ids: list[str]) -> set[str]:
+    """타임라인 이미지 분석(자동 후보·유사 묶기)을 해도 되는 사진만: 서버 스위치 `TIMELINE_AUTO_CANDIDATES` 가 켜져 있고(기본 꺼짐)
+    ADR 0020 의 3중 조건(FAMILY_MEMORY_ENABLED·가족 활성화·업로더 동의)과 사진별 분석 제외를 만족한 것(ADR 0026). 확인할 수 없으면 빈 집합."""
+    if not timeline_features.enabled() or not attachment_ids:
+        return set()
+    return photo_analysis_consent.allowed_photos(
+        db, group_id, checks.uploaders_for(db, group_id, attachment_ids)
+    )
+
+
+def _auto_visible(db: Session, group_id: str, attachment_id: str) -> bool:
+    """업로더 확인 없이 자동 후보로 타임라인에 보이는 사진인가(분석이 허용됐고 문서 후보가 아님)."""
+    if attachment_id not in _analysis_allowed(db, group_id, [attachment_id]):
+        return False
+    found = timeline_features.load(attachment_id)
+    return found is not None and found.is_candidate
+
+
+def schedule_after_upload(db: Session, group_id: str, uploader_id: str, attachment_id: str) -> None:
+    """업로드 직후 타임라인 분석을 뒤에서 맡긴다: 스위치와 ADR 0020 조건을 만족할 때만(아니면 아무것도 하지 않는다). 실패해도 던지지 않는다."""
+    try:
+        if timeline_features.enabled() and photo_analysis_consent.allowed_photos(
+            db, group_id, {attachment_id: uploader_id}
+        ):
+            timeline_features.schedule([attachment_id])
+    except Exception as exc:  # noqa: BLE001  업로드를 깨지 않는다
+        logger.warning("timeline schedule skipped error=%s", type(exc).__name__)
+
+
 def _encode_cursor(display_at: datetime, message_id: int) -> str:
     return f"{_utc(display_at).isoformat()}_{message_id}"
 
@@ -322,20 +349,30 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
         )  # 업로더의 명시적 포함·제외(문서함 판정과 별개, 모델 결과보다 우선)
         include_ids = {a for a, c in choices.items() if c == checks.TIMELINE_INCLUDE}
         exclude_ids = {a for a, c in choices.items() if c == checks.TIMELINE_EXCLUDE}
-        auto_ids = [
-            a
-            for a in checks.list_auto_candidate_ids(db, group_id, timeline_features.WINDOW_CAP)
-            if a not in choices
-        ]
-        # 기존 OCR 등이 document 로 적은 줄도 타임라인에서는 그 결과에 갇히지 않는다: 자동(auto) 줄이 SigLIP2 분석을 통과하면 후보다.
-        # 사람이 문서로 저장한(manual) 줄은 자동 후보가 아니다. 줄(문서함 판정)은 읽기만 하고 바꾸지 않는다.
-        document_auto = [
-            a
-            for a, source in checks.list_document_rows(db, group_id, timeline_features.WINDOW_CAP)
-            if source == checks.AUTO and a not in choices
-        ]
-        # 분석 결과(캐시)만 읽는다. 분석 전·실패 사진은 자동 후보가 아니고, 분석은 뒤에서 한 번에 몇 장씩만 맡긴다(요청은 기다리지 않는다)
-        state = timeline_features.classify_candidates(auto_ids + document_auto)
+        auto_ids: list[str] = []
+        document_auto: list[str] = []
+        state = timeline_features.CandidateState({}, 0, 0)
+        if timeline_features.enabled():
+            # 자동 후보는 서버 스위치가 켜져 있을 때만(기본 꺼짐, ADR 0026). 꺼져 있으면 확인했거나 직접 넣은 사진만 보인다(D-8 유지)
+            auto_ids = [
+                a
+                for a in checks.list_auto_candidate_ids(db, group_id, timeline_features.WINDOW_CAP)
+                if a not in choices
+            ]
+            # 예전 판정(OCR 시절 포함)이 document(자동)로 적은 줄도 타임라인에서는 그 결과에 갇히지 않는다: SigLIP2 분석을 통과하면 후보다.
+            # 사람이 문서로 저장한(manual) 줄은 자동 후보가 아니다. 줄(문서함 판정)은 읽기만 하고 바꾸지 않는다.
+            document_auto = [
+                a
+                for a, source in checks.list_document_rows(
+                    db, group_id, timeline_features.WINDOW_CAP
+                )
+                if source == checks.AUTO and a not in choices
+            ]
+            allowed = _analysis_allowed(db, group_id, auto_ids + document_auto)  # ADR 0020 조건
+            auto_ids = [a for a in auto_ids if a in allowed]
+            document_auto = [a for a in document_auto if a in allowed]
+            # 분석 결과(캐시)만 읽는다. 분석 전·실패 사진은 자동 후보가 아니고, 분석은 뒤에서 한 번에 몇 장씩만 맡긴다(요청은 기다리지 않는다)
+            state = timeline_features.classify_candidates(auto_ids + document_auto)
         rows = checks.list_timeline(
             db,
             group_id,
@@ -350,7 +387,15 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
         db.rollback()
         raise _unavailable() from None
     # 같은 날 비슷한 사진·같은 업로드 묶음을 한 묶음으로(묶음은 가장 이른 시각 자리에 모인다), 쪽 나누기는 묶은 뒤에 한다
-    confirmed_embeddings = {row[0]: timeline_features.load(row[0]) for row in rows}
+    # 유사 사진 묶기의 임베딩도 분석이 허용된 사진 것만 쓴다(스위치 꺼짐·동의 없음이면 같은 업로드 묶음으로만 묶인다)
+    try:
+        embed_ok = _analysis_allowed(db, group_id, [row[0] for row in rows])
+    except SQLAlchemyError:
+        db.rollback()
+        raise _unavailable() from None
+    confirmed_embeddings = {
+        row[0]: (timeline_features.load(row[0]) if row[0] in embed_ok else None) for row in rows
+    }
     assigns = timeline_grouping.group_items(
         [
             timeline_grouping.GroupItem(
@@ -431,3 +476,23 @@ def mark_document(
 
 
 chat_library.register_check_recorder(record_auto_result)
+
+
+# ---------- ADR 0020: 동의 철회·가족 비활성화·사진 분석 제외 때 타임라인 분석 결과(임베딩)를 지운다 ----------
+def _forget_uploader_analysis(db: Session, group_id: str, user_id: str) -> None:
+    for attachment_id in checks.image_attachment_ids(db, group_id, user_id):
+        timeline_features.forget(attachment_id)
+
+
+def _forget_family_analysis(db: Session, group_id: str) -> None:
+    for attachment_id in checks.image_attachment_ids(db, group_id):
+        timeline_features.forget(attachment_id)
+
+
+def _forget_photo_analysis(db: Session, group_id: str, attachment_id: str) -> None:
+    timeline_features.forget(attachment_id)
+
+
+memory_hooks.register_member_withdrawn(_forget_uploader_analysis)
+memory_hooks.register_family_disabled(_forget_family_analysis)
+memory_hooks.register_photo_excluded(_forget_photo_analysis)

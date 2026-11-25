@@ -17,7 +17,7 @@ from app.features.family_chat import photo_service as ps
 from app.features.family_chat import timeline_features as tf
 from app.features.family_chat import timeline_grouping as tg
 from app.features.family_chat.models import ChatPhotoCheck, MessageAttachment
-from app.shared import chat_library, image_features
+from app.shared import chat_library, image_features, photo_analysis_consent
 from app.shared.config import settings
 from app.shared.db import SessionLocal
 from app.shared.llm import client as llm
@@ -58,6 +58,12 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(httpx, "post", boom)
     monkeypatch.setattr(chat_library, "_on_photo", None)
     monkeypatch.setattr(chat_library, "_is_registered", lambda db, g, a: False)
+    # 이 모듈은 자동 후보·유사 묶기 동작 자체를 본다: 서버 스위치를 켜고(기본은 꺼짐, ADR 0026) ADR 0020 조건은 모두 만족한 것으로 둔다.
+    # 기본 꺼짐·동의 조건·철회 정리는 test_timeline_policy_switch.py 가 실제 조건으로 시험한다.
+    monkeypatch.setattr(settings, "timeline_auto_candidates", True)
+    monkeypatch.setattr(
+        photo_analysis_consent, "_checker", lambda db, group_id, uploaders: set(uploaders)
+    )
     previous = image_features._analyzer
     tf._cache.clear()
     tf._inflight.clear()

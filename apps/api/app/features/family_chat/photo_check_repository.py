@@ -309,6 +309,30 @@ def set_timeline_choice(
     return "set"
 
 
+def uploaders_for(db: Session, group_id: str, attachment_ids: list[str]) -> dict[str, str]:
+    """첨부 id → 올린 사람 id(이 가족의 첨부만). 이미지 분석 동의(ADR 0020)를 업로더 단위로 확인할 때 쓴다."""
+    if not attachment_ids:
+        return {}
+    rows = db.execute(
+        select(MessageAttachment.id, Message.user_id)
+        .join(Message, Message.id == MessageAttachment.message_id)
+        .where(MessageAttachment.group_id == group_id, MessageAttachment.id.in_(attachment_ids))
+    ).all()
+    return {att: uploader for att, uploader in rows}
+
+
+def image_attachment_ids(db: Session, group_id: str, uploader_id: str | None = None) -> list[str]:
+    """이 가족의 이미지 첨부 id(올린 사람을 주면 그 사람 것만). 동의 철회·가족 비활성화 때 타임라인 분석 파일을 지우려고 쓴다."""
+    stmt = (
+        select(MessageAttachment.id)
+        .join(Message, Message.id == MessageAttachment.message_id)
+        .where(MessageAttachment.group_id == group_id, MessageAttachment.kind == "image")
+    )
+    if uploader_id is not None:
+        stmt = stmt.where(Message.user_id == uploader_id)
+    return list(db.scalars(stmt))
+
+
 def list_document_rows(db: Session, group_id: str, limit: int) -> list[tuple[str, str]]:
     """문서(`document`)로 적힌 가족 전체방 사진 (id, source) 최신 `limit` 장. 자동(OCR·AI) 줄이 타임라인 분석을 통과하면 자동 후보가 된다."""
     stmt = (

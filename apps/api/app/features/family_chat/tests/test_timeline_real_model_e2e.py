@@ -17,7 +17,7 @@ from app.features.family_chat import photo_check_service as pcs
 from app.features.family_chat import photo_service as ps
 from app.features.family_chat import timeline_features as tf
 from app.features.family_chat.models import MessageAttachment
-from app.shared import chat_library
+from app.shared import chat_library, photo_analysis_consent
 from app.shared.config import settings
 from app.shared.db import SessionLocal
 
@@ -35,6 +35,12 @@ def _real_pipeline(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
     monkeypatch.setattr(settings, "photo_classify_model_dir", MODEL)
     monkeypatch.setattr(chat_library, "_on_photo", None)
+    monkeypatch.setattr(
+        settings, "timeline_auto_candidates", True
+    )  # 자동 후보 동작 자체를 본다(기본 꺼짐, ADR 0026)
+    monkeypatch.setattr(
+        photo_analysis_consent, "_checker", lambda db, group_id, uploaders: set(uploaders)
+    )
     ps.upload_limiter._failures.clear()
     pcs.check_limiter._failures.clear()
     monkeypatch.setattr(tf, "schedule", _REAL_SCHEDULE)

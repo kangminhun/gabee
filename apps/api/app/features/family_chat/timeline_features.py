@@ -6,7 +6,9 @@
 - 추론은 요청 안에서 하지 않는다: 업로드 직후와 타임라인 조회 때 **한 번에 최대 `BACKFILL_PER_REQUEST` 장**만 전용 스레드 하나(`max_workers=1`)에 맡기고,
   대기가 `MAX_QUEUE` 를 넘으면 거절한다(다음 조회 때 다시 맡긴다). 요청은 결과를 기다리지 않는다.
 - 외부 서비스·LLM 호출은 없다. 분석 함수는 `shared/image_features` 가 로컬 SigLIP2(ONNX)로 이어 준다.
-- 문서 후보(`margin > DOC_MARGIN`)와 분석 실패·미분석 사진은 **자동 후보가 아니다**(타임라인에 나오지 않는다). 분석 실패는 `RETRY_FAILED_AFTER` 뒤에 다시 시도한다."""
+- 문서 후보(`margin > DOC_MARGIN`)와 분석 실패·미분석 사진은 **자동 후보가 아니다**(타임라인에 나오지 않는다). 분석 실패는 `RETRY_FAILED_AFTER` 뒤에 다시 시도한다.
+- **켜는 조건(ADR 0026)**: 서버 스위치 `TIMELINE_AUTO_CANDIDATES`(기본 꺼짐)가 켜져 있고, 사진마다 ADR 0020 의 3중 조건과 분석 제외를
+  만족해야(`shared/photo_analysis_consent`) 분석·임베딩 사용·자동 노출을 한다. 꺼져 있으면 이 모듈은 아무것도 분석하지 않는다(부르는 쪽이 `enabled()` 로 먼저 거른다)."""
 
 import json
 import logging
@@ -33,6 +35,12 @@ MAX_QUEUE = (
 RETRY_FAILED_AFTER = 600.0  # 분석 실패 뒤 다시 시도하기까지 초
 WINDOW_CAP = 3000  # 한 번에 훑는 최근 사진 수 상한(요청이 무한정 무거워지지 않게). 이보다 오래된 사진은 이 MVP 의 타임라인에 나오지 않는다(한계)
 _CACHE_MAX = 4000  # 메모리에 두는 임베딩 수(가족 여러 곳의 최근 사진)
+
+
+def enabled() -> bool:
+    """타임라인 이미지 분석(자동 후보·유사 묶기) 서버 스위치. 기본 꺼짐(ADR 0026)."""
+    return bool(settings.timeline_auto_candidates)
+
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="timeline-sig")
 _lock = threading.Lock()
