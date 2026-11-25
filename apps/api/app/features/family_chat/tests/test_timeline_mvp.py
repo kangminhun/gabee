@@ -336,6 +336,7 @@ def test_a_missing_original_is_a_recorded_failure_not_a_crash(client, family):
 def test_a_timeline_request_hands_over_a_bounded_number_of_photos(client, family, monkeypatch):
     a, _, _ = family
     for _ in range(tf.BACKFILL_PER_REQUEST + 5):
+        ps.upload_limiter._failures.clear()  # 시험 준비용 업로드가 속도 제한에 걸리지 않게(상한 검증과 무관)
         _send(client, a)
     seen = []
     monkeypatch.setattr(tf, "schedule", lambda ids: seen.append(list(ids)) or 0)
@@ -343,6 +344,58 @@ def test_a_timeline_request_hands_over_a_bounded_number_of_photos(client, family
     assert (
         len(seen) == 1 and len(seen[0]) == tf.BACKFILL_PER_REQUEST
     )  # 요청 한 번에 무제한 분석을 맡기지 않는다
+
+
+def test_two_overlapping_timeline_requests_still_fit_in_the_queue():
+    assert tf.BACKFILL_PER_REQUEST * 2 <= tf.MAX_QUEUE
+
+
+# ---------- 영속성: 재시작·캐시 소실·원본 소실 (영속 저장소가 없으면 보장하지 못하는 범위도 그대로 드러낸다) ----------
+def test_results_survive_a_restart_and_unanalyzed_photos_are_handed_over_again(
+    client, family, monkeypatch
+):
+    a, _, _ = family
+    calls = []
+    image_features.register_analyzer(lambda data: (calls.append(1), (-2.0, unit(BASE)))[1])
+    done, waiting = _send(client, a), _send(client, a)
+    assert tf.analyze_attachment(done) is True
+    # 서버 재시작: 메모리(캐시·진행 중 목록)는 사라지고 디스크의 파일만 남는다
+    tf._cache.clear()
+    tf._inflight.clear()
+    seen = []
+    monkeypatch.setattr(tf, "schedule", lambda ids: seen.append(list(ids)) or 0)
+    body = _timeline(client, a)
+    assert [i["attachment_id"] for i in body["items"]] == [
+        done
+    ]  # 끝난 분석은 다시 하지 않고 그대로 보인다
+    assert len(calls) == 1
+    assert seen == [[waiting]]  # 아직 안 한 사진만 다시 맡긴다
+
+
+def test_a_lost_cache_is_rebuilt_from_the_original(client, family):
+    a, _, _ = family
+    calls = []
+    image_features.register_analyzer(lambda data: (calls.append(1), (-2.0, unit(BASE)))[1])
+    att = _send(client, a)
+    assert tf.analyze_attachment(att) is True
+    tf._sig_path(att).unlink()  # 인스턴스 교체로 캐시 파일만 사라졌다(원본은 남아 있다)
+    tf._cache.clear()
+    assert _timeline(client, a)["items"] == []  # 잠깐은 정리 중
+    assert tf.analyze_attachment(att) is True
+    assert [i["attachment_id"] for i in _timeline(client, a)["items"]] == [att]
+    assert len(calls) == 2
+
+
+def test_when_the_original_is_gone_too_the_user_sees_a_not_organized_count_not_a_wrong_photo(
+    client, family
+):
+    a, _, _ = family
+    image_features.register_analyzer(lambda data: (-2.0, unit(BASE)))
+    att = _send(client, a)
+    (tf._dir() / f"{att}.jpg").unlink()  # 원본과 캐시가 모두 없는 인스턴스(영속 저장소 없음)
+    assert tf.analyze_attachment(att) is False
+    body = _timeline(client, a)
+    assert body["items"] == [] and body["analysis_failed"] == 1 and body["analyzing"] == 0
 
 
 def test_the_analysis_queue_is_bounded(monkeypatch):

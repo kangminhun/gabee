@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 DOC_MARGIN = 5.0  # margin 이 이보다 크면 문서 후보(타임라인 자동 후보에서 뺀다). 문서 판별 정확도가 입증됐다는 뜻이 아니다
 EMBED_DIM = 768
-BACKFILL_PER_REQUEST = 8  # 타임라인 조회 한 번이 새로 맡기는 사진 수 상한
+BACKFILL_PER_REQUEST = 40  # 타임라인 조회 한 번이 새로 맡기는 사진 수 상한(실측 사진 1장 ≈0.22초: 한 번에 약 9초 분량. 대기열 상한 MAX_QUEUE 의 절반 이하라서 두 요청이 겹쳐도 넘치지 않는다)
 MAX_QUEUE = (
     100  # 인스턴스 전체에서 분석을 기다리는 사진 수 상한(넘으면 거절하고 다음 조회 때 다시 맡긴다)
 )

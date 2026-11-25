@@ -247,6 +247,15 @@ export function timelineReducer(state, action) {
         analyzing: Number(action.page?.analyzing) || 0, // 아직 정리하지 못한 사진 수(서버가 알려 준다, 없으면 0)
         analysisFailed: Number(action.page?.analysis_failed) || 0,
       };
+    case "refreshOk": // 정리 중에 조용히 다시 받은 첫 쪽: 로딩 화면으로 돌아가지 않고 목록과 정리 수만 바꾼다
+      if (action.seq !== state.seq || state.status !== "ready") return state;
+      return {
+        ...state,
+        items: action.page?.items ?? [],
+        next: action.page?.next_before ?? null,
+        analyzing: Number(action.page?.analyzing) || 0,
+        analysisFailed: Number(action.page?.analysis_failed) || 0,
+      };
     case "firstFail":
       if (action.seq !== state.seq) return state;
       return { ...state, status: "error", error: timelineErrorMessage(action.error) || TIMELINE_LOAD_FAILED };
@@ -286,6 +295,18 @@ export function timelineBodyKind(state) {
   if ((state.analyzing ?? 0) > 0 || (state.analysisFailed ?? 0) > 0) return "analyzing";
   return "empty";
 }
+
+export const ANALYSIS_POLL_MS = 8000; // 서버가 사진을 정리하는 동안 이 간격으로 첫 쪽을 다시 받는다
+export const ANALYSIS_POLL_MAX = 30; // 한 번 연 화면에서 자동으로 다시 받는 횟수 상한(약 4분). 넘으면 "새로고침" 버튼으로
+
+/**
+ * 서버가 아직 정리 중인 사진이 있으면 자동으로 다시 조회할지. 실패(analysisFailed)만 남았으면 하지 않는다(서버가 10분 뒤 다시 맡기고, 사용자는 새로고침으로 부른다).
+ * @param {ReturnType<typeof initialTimelineState>} state
+ * @param {number} tries 지금까지 자동으로 다시 받은 횟수
+ * @returns {boolean}
+ */
+export const shouldPollAnalysis = (state, tries) =>
+  state.status === "ready" && (state.analyzing ?? 0) > 0 && tries < ANALYSIS_POLL_MAX;
 
 /** @param {ReturnType<typeof initialTimelineState>} state 다음 쪽을 부를 수 있는가 */
 export const canLoadMoreTimeline = (state) => state.status === "ready" && state.next != null && !state.loadingMore;

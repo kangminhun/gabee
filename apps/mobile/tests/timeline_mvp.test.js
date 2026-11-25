@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  ANALYSIS_POLL_MAX,
   analysisNotice,
   buildTimelineRows,
   initialTimelineState,
+  shouldPollAnalysis,
   timelineBodyKind,
   timelineReducer,
 } from "../src/features/family-chat/timeline.js";
@@ -79,6 +81,31 @@ test("정리 안내 문구: 정리 중·실패를 알리고, 알릴 것이 없�
   assert.equal(analysisNotice(null), "");
   assert.match(analysisNotice({ analyzing: 2 }), /2장을 정리하는 중/);
   assert.match(analysisNotice({ analysisFailed: 1 }), /1장은 정리하지 못해/);
+});
+
+test("정리 중이면 몇 번까지 자동으로 다시 조회하고, 끝나거나 횟수를 넘기면 멈춘다", () => {
+  const ready = { ...initialTimelineState(), status: "ready", analyzing: 5 };
+  assert.equal(shouldPollAnalysis(ready, 0), true);
+  assert.equal(shouldPollAnalysis(ready, ANALYSIS_POLL_MAX - 1), true);
+  assert.equal(shouldPollAnalysis(ready, ANALYSIS_POLL_MAX), false); // 횟수 상한: 무한히 두드리지 않는다
+  assert.equal(shouldPollAnalysis({ ...ready, analyzing: 0 }, 0), false); // 다 끝났다
+  assert.equal(shouldPollAnalysis({ ...ready, analyzing: 0, analysisFailed: 3 }, 0), false); // 실패는 자동 재시도하지 않는다(서버가 10분 뒤 다시 맡긴다, 새로고침은 사용자가)
+  assert.equal(shouldPollAnalysis({ ...ready, status: "loading" }, 0), false);
+  assert.equal(shouldPollAnalysis({ ...ready, status: "error" }, 0), false);
+});
+
+test("조용한 갱신(refreshOk)은 로딩 화면 없이 목록·정리 수만 바꾸고, 옛 응답은 버린다", () => {
+  let state = timelineReducer(initialTimelineState(), { type: "start", seq: 3 });
+  state = timelineReducer(state, { type: "firstOk", seq: 3, page: { items: [], next_before: null, analyzing: 4 } });
+  const next = timelineReducer(state, {
+    type: "refreshOk",
+    seq: 3,
+    page: { items: [photo("p1")], next_before: null, analyzing: 1, analysis_failed: 0 },
+  });
+  assert.equal(next.status, "ready"); // 다시 loading 으로 돌아가지 않는다
+  assert.deepEqual(next.items.map((i) => i.attachment_id), ["p1"]);
+  assert.equal(next.analyzing, 1);
+  assert.equal(timelineReducer(state, { type: "refreshOk", seq: 2, page: { items: [photo("p9")] } }), state); // 번호가 다르면 버린다
 });
 
 test("뺀 사진은 목록에서 한 번만 빠지고 다시 반영하면 그대로다(제외 상태는 서버가 보존한다)", () => {
