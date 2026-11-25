@@ -127,3 +127,8 @@ def _no_background_library_registration(monkeypatch):
     from app.features.ai_assistant import library
 
     monkeypatch.setattr(library, "_submit", lambda fn, *args: None)
+    # 작업을 실제로 돌리지 않으므로 대기 자리(가족별 수·인스턴스 전체 수·바이트)가 되돌려지지 않는다: 시험마다 비워서
+    # 앞선 시험의 업로드가 인스턴스 전체 상한(40장·96MB)을 채워 뒤 시험의 판별을 건너뛰게 하지 않는다
+    library._photo_pending.clear()
+    library._photo_inflight.clear()
+    monkeypatch.setattr(library, "_photo_bytes", 0)
