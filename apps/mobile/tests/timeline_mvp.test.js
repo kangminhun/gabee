@@ -108,6 +108,28 @@ test("조용한 갱신(refreshOk)은 로딩 화면 없이 목록·정리 수만 
   assert.equal(timelineReducer(state, { type: "refreshOk", seq: 2, page: { items: [photo("p9")] } }), state); // 번호가 다르면 버린다
 });
 
+test("뺀 사진 화면: excluded 라우트 값만 뺀 사진 모드이고, 상태 라벨과 다시 넣기 흐름이 있다", async () => {
+  const pc = await import("../src/features/family-chat/photoChecks.js");
+  assert.equal(pc.reviewKindOf("excluded"), "excluded");
+  assert.equal(pc.reviewKindOf(undefined), "review");
+  assert.equal(pc.reviewKindOf("anything"), "review");
+  assert.equal(pc.statusLabel("excluded"), "뺀 사진");
+  // 다시 넣기: 안내 확인 전에는 서버를 부르지 않고, 확인하면 한 번만 부른다
+  let calls = 0;
+  const confirm = async () => {
+    calls += 1;
+  };
+  const working = new Set();
+  assert.deepEqual(await pc.runConfirm({ id: "p1", acknowledged: false, busy: null, working, confirm }), { kind: "skipped" });
+  assert.equal(calls, 0);
+  const done = await pc.runConfirm({ id: "p1", acknowledged: true, busy: null, working, confirm });
+  assert.equal(done.kind, "confirmed");
+  assert.equal(calls, 1);
+  // 내 사진이 아니거나 지워졌으면(404) 목록에서 뺀다
+  const gone = await pc.runConfirm({ id: "p1", acknowledged: true, busy: null, working, confirm: async () => { throw Object.assign(new Error("x"), { status: 404 }); } });
+  assert.equal(gone.kind, "gone");
+});
+
 test("뺀 사진은 목록에서 한 번만 빠지고 다시 반영하면 그대로다(제외 상태는 서버가 보존한다)", () => {
   let state = { ...initialTimelineState(), status: "ready", items: [photo("p1"), photo("p2")] };
   state = timelineReducer(state, { type: "removed", id: "p1" });

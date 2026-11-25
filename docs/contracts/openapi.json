@@ -2803,6 +2803,91 @@
         }
       }
     },
+    "/family-chat/photos/{attachment_id}/timeline-include": {
+      "post": {
+        "tags": [
+          "family-chat"
+        ],
+        "summary": "Include Photo In Timeline",
+        "description": "업로더가 자기 사진을 가족 타임라인에 (다시) 넣는다. **타임라인 표시에만** 영향을 주고 문서함 판정·문서함 내용은 바꾸지 않는다\n(그래서 문서로 적힌 사진·문서함에 등록된 사진도 넣을 수 있다. `/check` 의 document→photo 차단은 그대로). 본문은 `/check` 와 같다(안내 확인\n`acknowledge` 는 반드시 true). 업로더 본인·가족 전체방·살아 있는 사진만(그 밖은 404). 같은 요청을 다시 보내도 200.",
+        "operationId": "include_photo_in_timeline_family_chat_photos__attachment_id__timeline_include_post",
+        "parameters": [
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Attachment Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-gyeot-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Gyeot-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoCheckIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoCheckOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/family-chat/photos/{attachment_id}/check": {
       "post": {
         "tags": [

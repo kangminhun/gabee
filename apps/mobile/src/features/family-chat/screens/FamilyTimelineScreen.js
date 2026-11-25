@@ -1,5 +1,5 @@
-import { useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -10,6 +10,7 @@ import { colors, font, spacing } from "@/theme";
 import { excludePhotoFromTimeline } from "../api";
 import AlbumViewer from "../components/AlbumViewer";
 import BundleCard from "../components/BundleCard";
+import { EXCLUDED_ENTRY_LABEL } from "../photoChecks";
 import { focusRoute } from "../searchUtils";
 import {
   BUNDLE_HOLD_MS,
@@ -49,6 +50,15 @@ export default function FamilyTimelineScreen() {
   const width = Math.min(windowWidth, MAX_WIDTH);
   const cardWidth = width - spacing.lg * 2;
   const list = useFamilyTimeline();
+  const { retry } = list;
+  const focusedBefore = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      // "뺀 사진"에서 다시 넣고 돌아오면 목록을 새로 받는다(처음 열 때는 훅이 이미 불러온다)
+      if (focusedBefore.current) retry();
+      focusedBefore.current = true;
+    }, [retry]),
+  );
   const [viewer, setViewer] = useState(null); // { photos, index }: 카드를 누른 순간의 사진들(보는 동안 카드가 자라도 번호가 밀리지 않는다)
   const [busyId, setBusyId] = useState(null); // 빼는 중인 사진 id(한 번에 한 장만)
   const [msgs, setMsgs] = useState({}); // 사진 id 별 뷰어 안 오류 문구(다른 사진의 결과가 지금 보는 사진의 문구를 지우지 않는다)
@@ -225,6 +235,7 @@ export default function FamilyTimelineScreen() {
         <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
           {TIMELINE_TITLE}
         </Text>
+        <IconButton name="eye-off-outline" label={EXCLUDED_ENTRY_LABEL} onPress={() => router.push("/chat-photo-review?kind=excluded")} />
       </View>
       <View style={[styles.body, { width }]}>{body}</View>
       {notice ? (

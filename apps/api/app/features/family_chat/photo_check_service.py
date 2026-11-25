@@ -146,7 +146,9 @@ def review_list(
                 thumb_url=f"/family-chat/photos/{attachment_id}?size=thumb",
                 created_at=created_at,
                 taken_at=taken_at,
-                status=status,
+                status="excluded"
+                if excluded
+                else status,  # 문서 줄에서 뺀 사진은 줄 상태가 document 라도 "뺀 사진"으로 보인다
                 failure_kind=failure_kind(status, last_error),
                 can_retry=status in (checks.FAILED, checks.PENDING) and left > 0,
                 retries_left=left if status in (checks.FAILED, checks.PENDING) else 0,
@@ -214,6 +216,21 @@ def exclude_from_timeline(
         if uploader_id != user.id or room_kind != FAMILY or not alive:
             raise not_found("사진")
         row = checks.get(db, group_id, attachment_id)
+        choice = checks.timeline_choices(db, group_id).get(attachment_id)
+        if row is not None and (row.status == checks.DOCUMENT or choice is not None):
+            # 문서 줄(OCR 등이 문서로 적은 사진)이거나 이미 수동 선택을 쓰는 사진: 문서함 판정 줄은 건드리지 않고 타임라인 선택만 적는다
+            if choice == checks.TIMELINE_EXCLUDE:
+                return PhotoExcludeOut(status="excluded", source="manual")
+            shown = choice == checks.TIMELINE_INCLUDE
+            if not shown and row.status == checks.DOCUMENT and row.source == checks.AUTO:
+                found = timeline_features.load(attachment_id)
+                shown = found is not None and found.is_candidate
+            if not shown:
+                raise ApiError(409, "not_in_timeline", "타임라인에 있는 사진만 뺄 수 있어요")
+            checks.set_timeline_choice(
+                db, group_id, attachment_id, user.id, checks.TIMELINE_EXCLUDE
+            )
+            return PhotoExcludeOut(status="excluded", source="manual")
         if row is not None and row.status in checks.AUTO_CANDIDATE_STATUSES:
             # 자동 판별이 확정하지 않은 사진은 분석을 통과해 타임라인에 보이는 자동 후보일 때만 뺄 수 있다(보이지 않는 사진은 뺄 것이 없다)
             found = timeline_features.load(attachment_id)
@@ -227,6 +244,53 @@ def exclude_from_timeline(
         return PhotoExcludeOut(status="excluded", source="manual")
     if outcome == "not_in_timeline":
         raise ApiError(409, "not_in_timeline", "타임라인에 있는 사진만 뺄 수 있어요")
+    raise not_found("사진")
+
+
+def include_in_timeline(
+    db: Session, user: User, group_id: str, attachment_id: str
+) -> PhotoCheckOut:
+    """업로더가 자기 사진을 가족 타임라인에 (다시) 넣는다. **타임라인 표시에만 영향**: 문서함 판정(`chat_photo_checks` 의 document 등)과 문서함
+    내용은 바뀌지 않는다(`/check` 의 document→photo 차단은 그대로). 문서 줄·문서함에 등록된 사진·이미 수동 선택을 쓰는 사진은 이력 줄로만
+    선택을 적고, 그 밖의 줄(애매·실패·뺀 사진 등)은 기존 일반 사진 확인(`confirm_general`)과 같다. 업로더 본인·가족 전체방·살아 있는 사진만
+    (아니면 404: 존재를 숨긴다). 같은 요청을 다시 보내도 200. 응답의 status 는 "타임라인에서 보이는 사진"이라는 뜻이다."""
+    _rate(user.id)
+    try:
+        ctx = checks.uploader_context(db, group_id, attachment_id)
+        if ctx is None:
+            raise not_found("사진")
+        uploader_id, room_kind, alive = ctx
+        if uploader_id != user.id or room_kind != FAMILY or not alive:
+            raise not_found("사진")
+        row = checks.get(db, group_id, attachment_id)
+        if row is None:
+            raise not_found("사진")
+        choice = checks.timeline_choices(db, group_id).get(attachment_id)
+        registered = chat_library.registered_state(db, group_id, attachment_id)
+        # 문서함 등록 여부를 못 읽어도(None) 줄을 바꾸지 않는 선택 기록 쪽으로 간다(안전한 쪽)
+        if row.status == checks.DOCUMENT or registered is not False or choice is not None:
+            checks.set_timeline_choice(
+                db, group_id, attachment_id, user.id, checks.TIMELINE_INCLUDE
+            )
+            return PhotoCheckOut(status="photo", source="manual")
+        outcome = checks.confirm_general(db, group_id, attachment_id, user.id)
+    except SQLAlchemyError:
+        db.rollback()
+        raise _unavailable() from None
+    return _confirm_response(outcome)
+
+
+def _confirm_response(outcome: str) -> PhotoCheckOut:
+    if outcome in ("confirmed", "already"):
+        return PhotoCheckOut(status="photo", source="manual")
+    if outcome == "document":
+        raise ApiError(
+            409, "document_to_photo_blocked", "문서로 저장된 사진은 일반 사진으로 바꿀 수 없어요"
+        )
+    if outcome == "in_progress":
+        raise ApiError(
+            409, "check_in_progress", "사진을 확인하는 중이에요. 잠시 후에 다시 해 주세요"
+        )
     raise not_found("사진")
 
 
@@ -253,11 +317,34 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
     _rate(user.id, "timeline", TIMELINE_LIMIT)
     cursor = _decode_cursor(before) if before else None
     try:
-        auto_ids = checks.list_auto_candidate_ids(db, group_id, timeline_features.WINDOW_CAP)
+        choices = checks.timeline_choices(
+            db, group_id
+        )  # 업로더의 명시적 포함·제외(문서함 판정과 별개, 모델 결과보다 우선)
+        include_ids = {a for a, c in choices.items() if c == checks.TIMELINE_INCLUDE}
+        exclude_ids = {a for a, c in choices.items() if c == checks.TIMELINE_EXCLUDE}
+        auto_ids = [
+            a
+            for a in checks.list_auto_candidate_ids(db, group_id, timeline_features.WINDOW_CAP)
+            if a not in choices
+        ]
+        # 기존 OCR 등이 document 로 적은 줄도 타임라인에서는 그 결과에 갇히지 않는다: 자동(auto) 줄이 SigLIP2 분석을 통과하면 후보다.
+        # 사람이 문서로 저장한(manual) 줄은 자동 후보가 아니다. 줄(문서함 판정)은 읽기만 하고 바꾸지 않는다.
+        document_auto = [
+            a
+            for a, source in checks.list_document_rows(db, group_id, timeline_features.WINDOW_CAP)
+            if source == checks.AUTO and a not in choices
+        ]
         # 분석 결과(캐시)만 읽는다. 분석 전·실패 사진은 자동 후보가 아니고, 분석은 뒤에서 한 번에 몇 장씩만 맡긴다(요청은 기다리지 않는다)
-        state = timeline_features.classify_candidates(auto_ids)
+        state = timeline_features.classify_candidates(auto_ids + document_auto)
         rows = checks.list_timeline(
-            db, group_id, timeline_features.WINDOW_CAP, None, set(state.eligible)
+            db,
+            group_id,
+            timeline_features.WINDOW_CAP,
+            None,
+            set(state.eligible),
+            include_ids,
+            exclude_ids,
+            {a for a in document_auto if a in state.eligible},
         )
     except SQLAlchemyError:
         db.rollback()
@@ -298,7 +385,7 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
                 batch_id=assigns[att_id].key,
                 mine=uploader_id == user.id,
                 group_kind=assigns[att_id].kind,
-                confirmed=att_id not in state.eligible,
+                confirmed=att_id in include_ids or att_id not in state.eligible,
             )
             for att_id, message_id, _display_at, taken_at, created_at, _batch_id, uploader_id in page
         ],
