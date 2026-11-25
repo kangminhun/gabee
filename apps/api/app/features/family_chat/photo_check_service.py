@@ -396,6 +396,15 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
     confirmed_embeddings = {
         row[0]: (timeline_features.load(row[0]) if row[0] in embed_ok else None) for row in rows
     }
+    # 직접 확인·포함한 사진은 자동 후보 목록에 없어 분석이 맡겨지지 않는다: 허용된 사진 중 분석 결과·실패 기록이 없는 것은 묶기용으로 조용히 맡긴다
+    # (정리 중 숫자에는 세지 않는다. 분석이 끝나면 다음 조회부터 같은 날 비슷한 사진과 묶인다)
+    missing = [
+        a
+        for a in embed_ok
+        if confirmed_embeddings.get(a) is None and timeline_features.failure(a) is None
+    ]
+    if missing:
+        timeline_features.schedule(missing[: timeline_features.BACKFILL_PER_REQUEST])
     assigns = timeline_grouping.group_items(
         [
             timeline_grouping.GroupItem(

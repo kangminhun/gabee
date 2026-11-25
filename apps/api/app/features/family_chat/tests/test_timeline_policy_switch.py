@@ -242,3 +242,36 @@ def test_timeline_unaffected_for_other_families(
     _memory_on(group["id"], _uid(client, a), monkeypatch)
     other = {i["attachment_id"] for i in client.get(TIMELINE, headers=other_family).json()["items"]}
     assert att not in other
+
+
+def test_confirmed_or_included_photos_are_analyzed_for_grouping_when_allowed(
+    client, family, real_consent, monkeypatch
+):
+    """직접 확인·포함한 사진은 자동 후보 목록에 없지만, 스위치와 ADR 0020 조건을 만족하면 같은 날 유사 묶기를 위해 분석을 맡긴다(분석 결과가 없을 때만)."""
+    from sqlalchemy import update
+
+    from app.features.family_chat.models import ChatPhotoCheck
+
+    a, _, group = family
+    att = _send(client, a)
+    _taken(att, BASE_DAY)
+    with SessionLocal() as db:  # 판별이 끝난 애매한 사진(업로더가 확인할 수 있는 상태)
+        db.execute(
+            update(ChatPhotoCheck)
+            .where(ChatPhotoCheck.attachment_id == att)
+            .values(status="unsure")
+        )
+        db.commit()
+    r = client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=a)
+    assert r.status_code == 200, r.text
+    calls = []
+    monkeypatch.setattr(tf, "schedule", lambda ids: calls.append(list(ids)) or 0)
+    _timeline(client, a)
+    assert calls == []  # 동의 전: 맡기지 않는다
+    _memory_on(group["id"], _uid(client, a), monkeypatch)
+    _timeline(client, a)
+    assert any(att in c for c in calls)  # 동의 뒤: 묶기용 분석을 맡긴다
+    calls.clear()
+    _put(att, -3.0, unit(BASE))  # 분석 결과가 생기면 다시 맡기지 않는다
+    _timeline(client, a)
+    assert not any(att in c for c in calls)
