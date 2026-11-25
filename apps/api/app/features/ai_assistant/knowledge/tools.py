@@ -195,7 +195,8 @@ SHARE_TOOL_SPEC = {
 
 
 def list_name_checks(db: Session, group_id: str) -> dict:
-    checks = service.name_checks(db, group_id)
+    # 제목·앞뒤 글이 외부 AI 에 보이므로 동의 전 채팅 문서는 뺀다(재노출 기준과 같다)
+    checks = service.name_checks(db, group_id, withhold=lambda item: _withheld(db, group_id, item))
     return {
         "checks": checks,
         "note": "각 건을 '<제목>에 읽은 이름이 <candidate> 님과 같은 사람인가요?' 처럼 사용자에게 물어보세요. 글자를 모르니 이름을 지어내지 마세요."

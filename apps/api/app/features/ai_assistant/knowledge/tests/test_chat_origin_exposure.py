@@ -128,3 +128,43 @@ def test_the_app_document_screen_is_unchanged_and_still_lists_everything(client,
     assert (
         set(ids.values()) <= shown
     )  # 사용자가 직접 보는 화면은 그대로다(외부 AI 로 나가는 길만 막는다)
+
+
+def test_saving_consent_again_while_it_is_on_does_not_move_the_cutoff(client, family):
+    """이미 켜진 동의를 다시 저장(같은 값 PUT)해도 기준 시각이 바뀌지 않는다: 바뀌면 동의 아래 등록한 채팅 문서가 모두 사라진다(독립 리뷰 M2)."""
+    from app.shared import ai_guard
+
+    gid, ids = _seed(client, family)
+    _consent(gid)
+    with SessionLocal() as db:
+        ai_guard.set_enabled(db, gid, "u", True)  # 같은 값 다시 저장
+    with SessionLocal() as db:
+        searched, listed = _found(db, gid)
+    assert ids["chat_new"] in searched and ids["chat_new"] in listed
+
+
+def test_turning_consent_off_and_on_moves_the_cutoff_to_the_new_consent(client, family):
+    from app.shared import ai_guard
+
+    gid, ids = _seed(client, family)
+    _consent(gid)
+    with SessionLocal() as db:
+        ai_guard.set_enabled(db, gid, "u", False)
+        ai_guard.set_enabled(db, gid, "u", True)  # 지금 다시 켰다: 그 전 채팅 문서는 뺀다
+    with SessionLocal() as db:
+        searched, listed = _found(db, gid)
+    assert ids["chat_new"] not in searched | listed and ids["main_old"] in listed
+
+
+def test_name_checks_do_not_show_chat_documents_from_before_consent(client, family):
+    """이름 확인 도구도 제목·앞뒤 글을 외부 AI 에 보이므로 같은 기준으로 뺀다(독립 리뷰 M3)."""
+    gid, ids = _seed(client, family)
+    _consent(gid)
+    with SessionLocal() as db:
+        for key in ("chat_old", "chat_new"):
+            item = db.get(KnowledgeItem, ids[key])
+            item.body_md = item.body_md + "\n담임 [확인필요:u1] 선생님"
+        db.commit()
+    with SessionLocal() as db:
+        shown = {c["item_id"] for c in tools.list_name_checks(db, gid)["checks"]}
+    assert ids["chat_new"] in shown and ids["chat_old"] not in shown

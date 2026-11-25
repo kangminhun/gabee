@@ -175,7 +175,7 @@ def _register_chat_photo_in_scope(
     group_id: str, user_id: str, attachment_id: str, data: bytes, forced: bool
 ) -> None:
     """가족 채팅 목적의 동의 관문 범위 안에서 판별·등록한다. 판별(로컬 OCR, 동의한 가족만 Claude)은 그대로 하고 상태를 적되,
-    문서함 등록(외부 읽기·가리기)은 가족 AI 동의가 있을 때만 한다(없으면 보류: 판별 상태는 남고 사진은 채팅에 그대로)."""
+    문서함 등록(외부 읽기·가리기)은 가족 AI 동의가 있을 때만 한다(없으면 보류: 문서로 판별된 사진은 unsure 로 적고 사진은 채팅에 그대로)."""
     with SessionLocal() as db:
         if knowledge_repo.get_by_attachment(db, group_id, attachment_id) is not None:
             return
@@ -183,6 +183,12 @@ def _register_chat_photo_in_scope(
             return
     if not forced:
         status, error = _judge_photo(group_id, data)
+        if status == "document" and not consent_gate.allowed_now():
+            # 문서로 보이지만 가족 AI 동의가 없어 문서함 등록을 보류한다: document 로 적으면 확인 목록·재검사·일반 사진 확인이 모두 막혀
+            # 업로더가 손댈 수 없는 사진이 된다. unsure 로 적어 두면 업로더가 확인하거나, 동의를 켠 뒤 재검사로 다시 판별·등록할 수 있다
+            logger.info("chat library photo held: family ai consent required")
+            chat_library.photo_judged(group_id, attachment_id, "unsure", None)
+            return
         # 결과를 판별 상태 표에 적는다(문서함 등록보다 먼저: 문서면 바로 숨김 상태가 된다). 못 적어도 pending 으로 남아 안전하다
         may_register = chat_library.photo_judged(group_id, attachment_id, status, error)
         if status != "document":

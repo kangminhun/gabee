@@ -156,9 +156,9 @@ def _process_once(
             jev=processors.jev,
             family=family,
         )
-        if source_attachment_id and consent_gate.blocked():
-            # 가족 채팅 목적인데 처리 도중 가족 AI 동의가 없어 외부 호출이 막혔다: 그 단계를 로컬 규칙으로 대신한 결과(이름·주소가 남을 수 있다)는
-            # 등록하지 않고 다시 시도하지도 않는다(채팅 첨부는 그대로).
+        if source_attachment_id and (consent_gate.blocked() or not consent_gate.allowed_now()):
+            # 가족 채팅 목적인데 처리 도중 가족 AI 동의가 없어 외부 호출이 막혔거나, 마지막 호출이 나간 뒤 철회됐다(등록 직전에 다시 확인):
+            # 그 단계를 로컬 규칙으로 대신한 결과(이름·주소가 남을 수 있다)나 철회 뒤의 결과는 등록하지 않고 다시 시도하지도 않는다(채팅 첨부는 그대로).
             logger.info("chat document held: family ai consent required id=%s", photo_id)
             _drop_chat_upload(group_id, photo_id, data)
             return "failed", False

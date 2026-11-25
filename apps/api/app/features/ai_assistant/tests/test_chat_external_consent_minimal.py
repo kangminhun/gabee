@@ -203,9 +203,34 @@ def test_a_chat_photo_judged_document_without_consent_is_held(
     library.register_chat_photo(group["id"], "u", att, _photo_bytes())
     assert started == [] and outbound.urls == []
     with SessionLocal() as db:
-        assert (
-            db.get(ChatPhotoCheck, att).status == "document"
-        )  # 로컬 판별 결과는 남는다(문서함 등록만 보류)
+        # 문서로 판별돼도 등록을 보류하면 document 가 아니라 unsure 로 적는다: document 로 적으면 확인 목록·재검사·일반 사진 확인이
+        # 모두 막혀 업로더가 손댈 수 없는 사진이 된다(독립 리뷰 H1). unsure 는 동의를 켠 뒤 재검사로 다시 판별·등록할 수 있다
+        assert db.get(ChatPhotoCheck, att).status == "unsure"
+    r = client.post(
+        f"/family-chat/photos/{att}/check",
+        json={"to": "photo", "reason": "uploader_confirmed_general", "acknowledge": True},
+        headers=a,
+    )
+    assert r.status_code == 200, r.text  # 업로더가 일반 사진으로 확인할 수 있다
+
+
+def test_consent_revoked_during_the_last_external_call_registers_nothing(
+    client, family, outbound, monkeypatch
+):
+    """마지막 외부 호출(가리기)이 나간 뒤 철회되고 이어지는 호출이 없어도, 등록 직전에 동의를 다시 확인해 등록하지 않는다(독립 리뷰 M1)."""
+    a, _, group = family
+    _consent(group["id"], True)
+    monkeypatch.setattr(settings, "typesafe_api_key", "")  # 뒤따르는 분류 호출이 없는 서버
+
+    def mask_then_revoke(text, family=None):
+        transport.post_messages({"mask": True})  # 동의가 있을 때 나간 호출
+        _consent(group["id"], False)  # 응답을 기다리는 사이 철회
+        kind = masking.sensitive_kind(text)
+        return masking.mask_text(text, kind), {}, kind
+
+    monkeypatch.setattr(llm_ingest, "mask", mask_then_revoke)
+    _send_file(client, a)
+    assert _items(group["id"]) == []
 
 
 # ---------- #520 의 행동 시험 이관(PDF·PPT·재검사·처리 중 철회) ----------
@@ -303,7 +328,8 @@ def test_recheck_without_consent_judges_locally_and_sends_nothing(
     assert rc.status_code in (200, 202), rc.text
     assert started == [] and outbound.urls == []
     with SessionLocal() as db:
-        assert db.get(ChatPhotoCheck, att).status == "document"  # 로컬 판별 결과만 남았다
+        # 문서로 판별됐지만 동의가 없어 등록을 보류했다: 업로더가 손댈 수 있게 unsure 로 남는다(동의를 켠 뒤 재검사하면 등록된다)
+        assert db.get(ChatPhotoCheck, att).status == "unsure"
 
 
 def test_manual_save_to_library_without_consent_is_403_and_changes_nothing(

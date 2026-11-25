@@ -268,13 +268,21 @@ def search_in_item(
     return [Hit(item=item, chunk=chunk, score=score) for chunk, item, score in rows[:top_k]]
 
 
-def name_checks(db: Session, group_id: str, limit: int = 5) -> list[dict]:
+def name_checks(
+    db: Session,
+    group_id: str,
+    limit: int = 5,
+    withhold: Callable[[KnowledgeItem], bool] | None = None,
+) -> list[dict]:
     """가족 이름과 한 글자 차이인 이름이 있어 사용자 확인을 기다리는 곳(기록, 후보 가족) 목록. 오래된 것부터 limit 개.
 
-    글자는 저장하지 않았으므로 앞뒤 글(가린 글)만 보여 준다. 같은 기록에 후보가 둘이면 각각 한 건이다."""
+    글자는 저장하지 않았으므로 앞뒤 글(가린 글)만 보여 준다. 같은 기록에 후보가 둘이면 각각 한 건이다.
+    `withhold` 가 참인 기록(외부 AI 에 보이면 안 되는 기록)은 뺀다."""
     names = family_names.shown_names(family_names.load_members(db, group_id))
     out: list[dict] = []
     for item in reversed(repo.items_containing(db, group_id, "[확인필요:", limit=20)):
+        if withhold is not None and withhold(item):
+            continue
         for uid in family_names.check_ids(item.body_md):
             out.append(
                 {
