@@ -208,6 +208,104 @@ def test_a_chat_photo_judged_document_without_consent_is_held(
         )  # 로컬 판별 결과는 남는다(문서함 등록만 보류)
 
 
+# ---------- #520 의 행동 시험 이관(PDF·PPT·재검사·처리 중 철회) ----------
+def _scanned_pdf(pages: int = 3) -> bytes:
+    """글자 층이 없는 여러 쪽 PDF(스캔 문서 대역, 합성)."""
+    imgs = [Image.new("RGB", (300, 400), (250 - i * 10, 250, 250)) for i in range(pages)]
+    buf = io.BytesIO()
+    imgs[0].save(buf, format="PDF", save_all=True, append_images=imgs[1:])
+    return buf.getvalue()
+
+
+def test_scanned_pdf_pages_read_in_worker_threads_are_not_sent_without_consent(
+    client, family, outbound
+):
+    _, _, group = family
+    _consent(group["id"], False)
+    with consent_gate.family_chat(group["id"]):
+        with pytest.raises(
+            transport.LLMUnavailable
+        ):  # ConsentRequired 는 LLMUnavailable 의 한 종류
+            llm_ingest.ocr_pdf(_scanned_pdf())
+        assert consent_gate.blocked()
+    assert outbound.urls == []  # 쪽마다 스레드에서 읽어도 한 쪽도 나가지 않았다
+
+
+def test_scanned_pdf_pages_are_sent_with_consent(client, family, outbound):
+    _, _, group = family
+    _consent(group["id"], True)
+    with consent_gate.family_chat(group["id"]):
+        text, _note = llm_ingest.ocr_pdf(_scanned_pdf(2))
+    assert len(outbound.urls) == 2 and "ok" in text  # 동의가 있으면 쪽마다 Claude 로 읽는다
+
+
+def test_pptx_pictures_described_in_worker_threads_are_not_sent_without_consent(
+    client, family, outbound, monkeypatch
+):
+    from app.features.ai_assistant.ingest import figures
+
+    _, _, group = family
+    _consent(group["id"], False)
+    monkeypatch.setattr(settings, "ingest_llm_ocr", True)
+    big = io.BytesIO()
+    Image.new("RGB", (400, 300), (120, 160, 200)).save(
+        big, format="PNG"
+    )  # 설명 대상 최소 크기 이상
+    monkeypatch.setattr(
+        figures,
+        "pptx_pictures",
+        lambda data: [[("그림", big.getvalue())], [("그림", big.getvalue())]],
+    )
+    with consent_gate.family_chat(group["id"]):
+        figures.describe_pptx(b"pptx", "슬라이드 글")
+        assert consent_gate.blocked()  # 막혔다는 표시가 남아 등록 단계가 결과를 버린다
+    assert outbound.urls == []
+
+
+def test_recheck_without_consent_judges_locally_and_sends_nothing(
+    client, family, outbound, monkeypatch
+):
+    """업로더가 판별 실패 사진을 재검사해도, 동의가 없으면 판별(로컬)만 하고 문서함 등록(외부 읽기)은 보류한다."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from app.features.family_chat import photo_check_repository as checks
+
+    a, _, group = family
+    _consent(group["id"], False)
+    monkeypatch.setattr(
+        library, "_judge_photo", lambda gid, data: ("failed", "OcrFailed")
+    )  # 처음 판별은 실패
+    started = []
+    monkeypatch.setattr(library.files, "process_file", lambda *a, **k: started.append(1))
+    r = client.post(
+        "/family-chat/photos", files={"file": ("a.jpg", _photo_bytes(), "image/jpeg")}, headers=a
+    )
+    att = r.json()["attachment"]["id"]
+    with SessionLocal() as db:
+        assert db.get(ChatPhotoCheck, att).status == "failed"
+        db.execute(
+            update(ChatPhotoCheck)
+            .where(ChatPhotoCheck.attachment_id == att)
+            .values(
+                checked_at=datetime.now(UTC) - timedelta(minutes=10),
+                created_at=datetime.now(UTC) - timedelta(minutes=30),
+            )
+        )
+        db.commit()
+    assert checks.RECHECK_COOLDOWN < timedelta(minutes=10)
+    monkeypatch.setattr(
+        library, "_judge_photo", lambda gid, data: ("document", None)
+    )  # 재검사 판별은 문서
+    started.clear()
+    rc = client.post(f"/family-chat/photos/{att}/recheck", headers=a)
+    assert rc.status_code in (200, 202), rc.text
+    assert started == [] and outbound.urls == []
+    with SessionLocal() as db:
+        assert db.get(ChatPhotoCheck, att).status == "document"  # 로컬 판별 결과만 남았다
+
+
 def test_manual_save_to_library_without_consent_is_403_and_changes_nothing(
     client, family, outbound
 ):
