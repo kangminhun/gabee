@@ -196,6 +196,10 @@ def handle(
         request.choice if request.channel == "personal" else None
     )
     if asked is not None:
+        # 되물은 뒤 답하기 전에 공유·구성원·받는 사람이 바뀌었을 수 있다: 가족방은 지금 구성원으로 권한을 다시 본다
+        room_ids = (
+            {m.id for m in members_mod.load(db, group_id)} if request.channel == "family" else None
+        )
         if asked.kind == "register":  # 이미 있는 일정을 또 등록할지 되물은 답
             answer = register.resolve_again(
                 db, user_id, group_id, asked, request.text, members_mod.load(db, group_id)
@@ -209,10 +213,11 @@ def handle(
                 request.text,
                 register.today(),
                 members_mod.load(db, group_id),
+                room_ids,
             )
         else:
             answer = modify.resolve_choice(
-                db, user_id, group_id, asked, request.text, register.today()
+                db, user_id, group_id, asked, request.text, register.today(), room_ids
             )
         if answer is not None:
             return answer

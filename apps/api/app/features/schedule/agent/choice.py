@@ -11,6 +11,7 @@ import re
 import threading
 import time
 from datetime import date
+from types import SimpleNamespace
 
 from . import reader
 from .schemas import AgentResponse, Card, Choice
@@ -53,8 +54,16 @@ def event_day(event) -> date:
 
 
 def mentions(text: str, event) -> bool:
-    """사용자의 말에 이 일정의 날짜(11/21, 11월 21일, 21일)가 들어 있는가."""
+    """사용자의 말에 이 일정의 날짜(11/21, 11월 21일, 21일)가 들어 있는가. 자리만 남긴 후보(`gone`)는 날짜가 없다."""
+    if event.starts_at is None:
+        return False
     return mentions_day(text, event_day(event))
+
+
+def gone(item_id: str):
+    """되물은 뒤 사라졌거나 지금 권한으로는 다룰 수 없게 된 후보의 빈자리. 되물은 순서("첫 번째")를 지키려고 자리만 남긴다
+    (제목·날짜가 없어 이름·날짜로는 골라지지 않고, 골라져도 실행 전에 빠진다)."""
+    return SimpleNamespace(id=item_id, title="", starts_at=None)
 
 
 def mentions_day(text: str, day: date) -> bool:
