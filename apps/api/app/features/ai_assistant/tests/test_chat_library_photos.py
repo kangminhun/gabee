@@ -77,10 +77,6 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(
         settings, "photo_classify_siglip", True
     )  # 판별은 SigLIP2 단독이다(로컬 OCR 없음)
-
-    def no_claude(jpeg):
-        raise AssertionError("사진 판별에 외부 AI 로 사진을 보내면 안 된다")
-
     old = files.processors
     yield
     files.processors = old
