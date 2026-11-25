@@ -52,7 +52,17 @@ def _uid(client, headers) -> str:
     return client.get("/family-group/me", headers=headers).json()["id"]
 
 
-def _memory_on(group_id: str, user_id: str, monkeypatch, *, family=True, consent=True) -> None:
+def _memory_on(
+    group_id: str,
+    user_id: str,
+    monkeypatch,
+    *,
+    family=True,
+    consent=True,
+    consented_at=None,
+    retro=False,
+) -> None:
+    """ADR 0020 조건을 실제 family_memory 기록으로 만든다. 동의 시각 기본값은 사진을 올리기 전(먼 과거)이라 소급 동의가 필요 없다."""
     monkeypatch.setattr(settings, "family_memory_enabled", True)
     with SessionLocal() as db:
         db.merge(FamilyMemorySetting(group_id=group_id, enabled=family))
@@ -60,7 +70,10 @@ def _memory_on(group_id: str, user_id: str, monkeypatch, *, family=True, consent
             MemberMemoryConsent(
                 group_id=group_id,
                 user_id=user_id,
-                consented_at=datetime.now(UTC) if consent else None,
+                consented_at=(consented_at or datetime(2020, 1, 1, tzinfo=UTC))
+                if consent
+                else None,
+                retro_consented_at=datetime.now(UTC) if retro else None,
             )
         )
         db.commit()
@@ -275,3 +288,157 @@ def test_confirmed_or_included_photos_are_analyzed_for_grouping_when_allowed(
     _put(att, -3.0, unit(BASE))  # 분석 결과가 생기면 다시 맡기지 않는다
     _timeline(client, a)
     assert not any(att in c for c in calls)
+
+
+# ---------- 독립 리뷰 반영: 소급 동의·진행 중 작업·묶기 게이트·실제 API·쪽 넘기기 ----------
+def test_the_real_family_memory_checker_is_registered():
+    assert _REAL_CHECKER is not None  # 등록되지 않았으면 위의 부정 시험들이 의미 없이 통과한다
+
+
+def test_photos_uploaded_before_consent_need_retro_consent(
+    client, family, real_consent, monkeypatch
+):
+    a, _, group = family
+    att = _candidate(client, a)  # 동의하기 전에 올린 사진
+    _memory_on(group["id"], _uid(client, a), monkeypatch, consented_at=datetime.now(UTC))
+    assert att not in _shown(
+        client, a
+    )  # 소급 동의 없음: 분석·노출하지 않는다(ADR 0020 '과거 사진')
+    _memory_on(
+        group["id"], _uid(client, a), monkeypatch, consented_at=datetime.now(UTC), retro=True
+    )
+    assert att in _shown(client, a)
+
+
+def test_a_running_analysis_does_not_recreate_the_file_after_forget(
+    client, family, real_consent, monkeypatch
+):
+    """작업이 도는 사이 철회·삭제로 forget 되면 결과를 쓰지 않는다(파생 데이터가 되살아나지 않게)."""
+    from app.shared import image_features
+
+    a, _, group = family
+    _memory_on(group["id"], _uid(client, a), monkeypatch)
+    att = _send(client, a)
+
+    def analyzer(data):
+        tf.forget(att)  # 분석하는 동안 철회됐다
+        return -3.0, unit(BASE)
+
+    image_features.register_analyzer(analyzer)
+    assert tf.analyze_attachment(att) is False
+    assert not tf._sig_path(att).exists() and tf.failure(att) is None
+
+
+def test_the_write_guard_rechecks_consent_right_before_writing(
+    client, family, real_consent, monkeypatch
+):
+    from app.shared import image_features
+
+    a, _, group = family
+    uid = _uid(client, a)
+    _memory_on(group["id"], uid, monkeypatch)
+    att = _send(client, a)
+
+    def analyzer(data):
+        _memory_on(
+            group["id"], uid, monkeypatch, consent=False
+        )  # 훅 없이 동의가 사라져도 막혀야 한다
+        return -3.0, unit(BASE)
+
+    image_features.register_analyzer(analyzer)
+    assert tf.analyze_attachment(att) is False
+    assert not tf._sig_path(att).exists()
+
+
+def test_grouping_uses_only_embeddings_of_consented_uploaders(
+    client, family, real_consent, monkeypatch
+):
+    from sqlalchemy import update
+
+    from app.features.family_chat.models import ChatPhotoCheck
+
+    a, b, group = family
+    mine = _candidate(client, a, emb=similar_to(BASE))
+    theirs = _candidate(client, b, emb=similar_to(BASE))
+    with SessionLocal() as db:  # 둘 다 업로더가 확인한 사진(노출은 동의와 무관)
+        db.execute(
+            update(ChatPhotoCheck)
+            .where(ChatPhotoCheck.attachment_id.in_([mine, theirs]))
+            .values(status="photo", source="manual")
+        )
+        db.commit()
+    _memory_on(group["id"], _uid(client, a), monkeypatch)  # a 만 동의
+    items = {i["attachment_id"]: i for i in _timeline(client, a)["items"]}
+    assert {mine, theirs} <= set(items)
+    assert items[theirs]["group_kind"] == "single"  # 동의 없는 b 의 임베딩은 묶기에 쓰지 않는다
+
+
+def test_withdrawing_through_the_real_api_deletes_the_analysis(
+    client, family, real_consent, monkeypatch
+):
+    a, _, _ = family
+    monkeypatch.setattr(settings, "family_memory_enabled", True)
+    r = client.put("/family-memory/settings", json={"enabled": True}, headers=a)
+    assert r.status_code == 200, r.text
+    r = client.put("/family-memory/consent", json={"consent": True}, headers=a)
+    assert r.status_code == 200, r.text
+    att = _candidate(client, a)
+    assert att in _shown(client, a)
+    r = client.put("/family-memory/consent", json={"consent": False}, headers=a)
+    assert r.status_code == 200, r.text
+    assert not tf._sig_path(att).exists()
+    assert att not in _shown(client, a)
+
+
+def test_switch_off_pages_through_every_confirmed_photo_beyond_the_window(
+    client, family, switch_off, monkeypatch
+):
+    from sqlalchemy import update
+
+    from app.features.family_chat.models import ChatPhotoCheck
+
+    a, _, _ = family
+    monkeypatch.setattr(tf, "WINDOW_CAP", 2)  # 꺼짐 경로는 창 상한과 무관하게 DB 커서로 끝까지 간다
+    ids = []
+    for i in range(5):
+        att = _send(client, a)
+        _taken(att, BASE_DAY.replace(day=10 + i))
+        ids.append(att)
+    with SessionLocal() as db:
+        db.execute(
+            update(ChatPhotoCheck)
+            .where(ChatPhotoCheck.attachment_id.in_(ids))
+            .values(status="photo", source="manual")
+        )
+        db.commit()
+    seen, before = [], None
+    for _ in range(5):
+        body = _timeline(client, a, limit=2, **({"before": before} if before else {}))
+        seen += [i["attachment_id"] for i in body["items"]]
+        before = body["next_before"]
+        if not before:
+            break
+    assert len(seen) == 5 and sorted(seen) == sorted(ids)
+
+
+def test_excluding_an_auto_candidate_keeps_the_judgement_row(
+    client, family, real_consent, monkeypatch
+):
+    from app.features.family_chat.models import ChatPhotoCheck
+
+    a, _, group = family
+    att = _candidate(client, a)
+    _memory_on(group["id"], _uid(client, a), monkeypatch)
+    assert att in _shown(client, a)
+    with SessionLocal() as db:
+        row = db.get(ChatPhotoCheck, att)
+        before = (row.status, row.source)
+    assert client.post(f"/family-chat/photos/{att}/exclude", headers=a).status_code == 200
+    with SessionLocal() as db:
+        row = db.get(ChatPhotoCheck, att)
+        after = (row.status, row.source)
+    assert after == before == ("pending", "auto")  # 판별 줄은 그대로(선택은 이력 줄)
+    assert att not in _shown(client, a)
+    r = client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=a)
+    assert r.status_code == 200
+    assert att in _shown(client, a)

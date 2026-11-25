@@ -194,18 +194,48 @@ def test_an_explicit_exclude_beats_a_candidate_model_result(client, family):
     assert att not in _shown(client, a)
 
 
-def test_a_non_document_photo_keeps_the_existing_include_and_exclude_flow(client, family):
+def test_excluding_and_reincluding_an_auto_candidate_never_touches_the_judgement_row(
+    client, family
+):
+    """자동 판별 줄(대기·애매·실패)의 제외·다시 넣기는 타임라인 선택(이력 줄)으로만 남는다. 줄을 excluded 로 덮으면
+    뒤늦게 끝난 판별·문서함 등록과 어긋난다(독립 리뷰 지적). 판정 줄은 자동 판별이 계속 갱신한다."""
     a, _, _ = family
     att = _send(client, a)
     _taken(att, BASE_DAY)
     _put(att, -3.0, SCENE)
-    client.post(f"/family-chat/photos/{att}/exclude", headers=a)
-    assert _row(att)[:2] == ("excluded", "manual")  # 예전 방식 그대로(줄 상태가 excluded)
+    assert client.post(f"/family-chat/photos/{att}/exclude", headers=a).status_code == 200
+    assert _row(att)[:2] == ("pending", "auto")
+    assert att not in _shown(client, a)
     assert (
         client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=a).status_code
         == 200
     )
-    assert _row(att)[:2] == ("photo", "manual")  # 문서가 아닌 줄은 기존 일반 사진 확인과 같다
+    assert _row(att)[:2] == ("pending", "auto")
+    assert att in _shown(client, a)
+
+
+def test_an_unsure_photo_without_a_choice_is_still_confirmed_as_a_general_photo(client, family):
+    """선택 기록이 없는 애매한 줄을 직접 넣으면 기존 일반 사진 확인(D-13 업로더 확인)과 같다."""
+    from sqlalchemy import update
+
+    from app.features.family_chat.models import ChatPhotoCheck
+    from app.shared.db import SessionLocal
+
+    a, _, _ = family
+    att = _send(client, a)
+    _taken(att, BASE_DAY)
+    with SessionLocal() as db:
+        db.execute(
+            update(ChatPhotoCheck)
+            .where(ChatPhotoCheck.attachment_id == att)
+            .values(status="unsure")
+        )
+        db.commit()
+    assert (
+        client.post(f"/family-chat/photos/{att}/timeline-include", json=ACK, headers=a).status_code
+        == 200
+    )
+    assert _row(att)[:2] == ("photo", "manual")
     assert att in _shown(client, a)
 
 

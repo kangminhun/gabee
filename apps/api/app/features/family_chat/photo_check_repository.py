@@ -309,16 +309,32 @@ def set_timeline_choice(
     return "set"
 
 
-def uploaders_for(db: Session, group_id: str, attachment_ids: list[str]) -> dict[str, str]:
-    """첨부 id → 올린 사람 id(이 가족의 첨부만). 이미지 분석 동의(ADR 0020)를 업로더 단위로 확인할 때 쓴다."""
+def uploaders_for(
+    db: Session, group_id: str, attachment_ids: list[str]
+) -> dict[str, tuple[str, datetime]]:
+    """첨부 id → (올린 사람 id, 올린 시각). 이 가족의 살아 있는 가족 전체방 이미지만. 이미지 분석 동의(ADR 0020: 업로더 동의·소급 동의)를 확인할 때 쓴다."""
     if not attachment_ids:
         return {}
     rows = db.execute(
-        select(MessageAttachment.id, Message.user_id)
-        .join(Message, Message.id == MessageAttachment.message_id)
-        .where(MessageAttachment.group_id == group_id, MessageAttachment.id.in_(attachment_ids))
+        _review_base(
+            select(ChatPhotoCheck.attachment_id, Message.user_id, MessageAttachment.created_at)
+        ).where(
+            ChatPhotoCheck.group_id == group_id,
+            MessageAttachment.group_id == group_id,
+            Message.deleted_at.is_(None),
+            ChatRoom.kind == FAMILY,
+            MessageAttachment.kind == "image",
+            ChatPhotoCheck.attachment_id.in_(attachment_ids),
+        )
     ).all()
-    return {att: uploader for att, uploader in rows}
+    return {att: (uploader, created) for att, uploader, created in rows}
+
+
+def attachment_group(db: Session, attachment_id: str) -> str | None:
+    """첨부가 속한 가족 id(없으면 None). 분석 작업이 결과를 쓰기 직전에 자격을 다시 확인할 때 쓴다."""
+    return db.scalar(
+        select(MessageAttachment.group_id).where(MessageAttachment.id == attachment_id)
+    )
 
 
 def image_attachment_ids(db: Session, group_id: str, uploader_id: str | None = None) -> list[str]:

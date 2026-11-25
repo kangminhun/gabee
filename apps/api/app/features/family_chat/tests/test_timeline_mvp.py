@@ -67,10 +67,12 @@ def _isolated(monkeypatch, tmp_path):
     previous = image_features._analyzer
     tf._cache.clear()
     tf._inflight.clear()
+    tf._revoked.clear()
     yield
     image_features.register_analyzer(previous)
     tf._cache.clear()
     tf._inflight.clear()
+    tf._revoked.clear()
 
 
 def _jpeg(color=(10, 120, 200)) -> bytes:
@@ -220,8 +222,8 @@ def test_an_excluded_candidate_never_comes_back_even_after_reanalysis_and_restar
     tf._cache.clear()
     tf._inflight.clear()
     assert [i["attachment_id"] for i in _timeline(client, a)["items"]] == [keep]
-    assert _status(gone).status == "excluded"
-    assert _status(gone).source == "manual"
+    # 제외는 타임라인 선택(이력 줄)으로 남고, 자동 판별 줄(문서함 판정)은 바꾸지 않는다(ADR 0026: 타임라인 상태는 판정을 바꾸지 않는다)
+    assert (_status(gone).status, _status(gone).source) == ("pending", "auto")
 
 
 def test_only_the_uploader_can_exclude_and_members_cannot_hide_others_photos(client, family):

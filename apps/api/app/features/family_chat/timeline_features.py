@@ -16,7 +16,7 @@ import math
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,6 +46,11 @@ _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="timeline-sig")
 _lock = threading.Lock()
 _inflight: set[str] = set()
 _cache: "OrderedDict[str, Features]" = OrderedDict()
+_revoked: "OrderedDict[str, float]" = (
+    OrderedDict()
+)  # forget 한 시각(그 전에 시작한 작업이 결과를 되살리지 않게)
+_REVOKED_MAX = 20000
+_write_guard: "Callable[[str], bool] | None" = None
 
 
 @dataclass(frozen=True)
@@ -113,17 +118,29 @@ def failure(attachment_id: str) -> tuple[str, float] | None:
         return None
 
 
+def set_write_guard(fn: Callable[[str], bool] | None) -> None:
+    """분석 결과를 파일에 쓰기 직전에 다시 확인하는 함수(첨부 id → 지금도 분석해도 되는가)를 등록한다.
+    작업이 대기하는 사이 동의 철회·가족 비활성화·분석 제외·메시지 삭제가 일어나면 결과를 쓰지 않는다(파생 데이터가 되살아나지 않게)."""
+    global _write_guard
+    _write_guard = fn
+
+
 def forget(attachment_id: str) -> None:
-    """첨부를 지울 때 분석 결과·실패 기록과 메모리 캐시도 지운다(실패해도 던지지 않는다)."""
+    """첨부를 지우거나 분석 자격이 사라질 때 분석 결과·실패 기록·쓰다 남은 임시 파일과 메모리 캐시를 지운다(실패해도 던지지 않는다).
+    지운 시각을 남겨, 그 전에 시작한 분석 작업이 끝나도 결과를 다시 쓰지 않게 한다."""
     if not _safe_id(attachment_id):
         return
     with _lock:
         _cache.pop(attachment_id, None)
+        _revoked[attachment_id] = time.time()
+        while len(_revoked) > _REVOKED_MAX:
+            _revoked.popitem(last=False)
     for path in (_sig_path(attachment_id), _fail_path(attachment_id)):
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            logger.warning("timeline features cleanup failed")
+        for target in (path, path.with_suffix(path.suffix + ".tmp")):
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("timeline features cleanup failed")
 
 
 def _kind(exc: Exception) -> str:
@@ -141,7 +158,9 @@ def _write_atomic(path: Path, text: str) -> None:
 
 
 def analyze_attachment(attachment_id: str) -> bool:
-    """사진 하나를 분석해 저장한다(스레드에서 부른다). 성공하면 True. 어떤 실패도 던지지 않고 실패 기록만 남긴다."""
+    """사진 하나를 분석해 저장한다(스레드에서 부른다). 성공하면 True. 어떤 실패도 던지지 않고 실패 기록만 남긴다.
+    쓰기 직전에 (1) 이 작업이 시작된 뒤 `forget` 이 불렸는지 (2) 등록된 확인 함수로 지금도 분석해도 되는지 다시 보고, 아니면 쓰지 않는다."""
+    started = time.time()
     try:
         original = _dir() / f"{attachment_id}.jpg"
         try:
@@ -151,6 +170,9 @@ def analyze_attachment(attachment_id: str) -> bool:
         margin, emb = image_features.analyze(data)
         if len(emb) != EMBED_DIM or not math.isfinite(margin):
             raise image_features.FeaturesUnavailable("BadFeatures")
+        if not _may_write(attachment_id, started):
+            logger.info("timeline analyze dropped: no longer allowed")
+            return False
         _write_atomic(
             _sig_path(attachment_id),
             json.dumps(
@@ -175,6 +197,21 @@ def analyze_attachment(attachment_id: str) -> bool:
             _write_atomic(_fail_path(attachment_id), json.dumps({"kind": kind, "at": time.time()}))
         except OSError:
             pass
+        return False
+
+
+def _may_write(attachment_id: str, started: float) -> bool:
+    with _lock:
+        revoked_at = _revoked.get(attachment_id)
+    if revoked_at is not None and revoked_at >= started:
+        return False  # 작업이 도는 사이 지웠다(철회·삭제)
+    guard = _write_guard
+    if guard is None:
+        return True
+    try:
+        return bool(guard(attachment_id))
+    except Exception as exc:  # noqa: BLE001  확인 실패는 쓰지 않는 쪽
+        logger.warning("timeline write guard failed kind=%s", type(exc).__name__)
         return False
 
 

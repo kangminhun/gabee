@@ -217,12 +217,18 @@ def exclude_from_timeline(
             raise not_found("사진")
         row = checks.get(db, group_id, attachment_id)
         choice = checks.timeline_choices(db, group_id).get(attachment_id)
-        if row is not None and (row.status == checks.DOCUMENT or choice is not None):
-            # 문서 줄(OCR 등이 문서로 적은 사진)이거나 이미 수동 선택을 쓰는 사진: 문서함 판정 줄은 건드리지 않고 타임라인 선택만 적는다
+        auto_row = row is not None and row.source == checks.AUTO
+        auto_judged = auto_row and (
+            row.status == checks.DOCUMENT or row.status in checks.AUTO_CANDIDATE_STATUSES
+        )
+        if row is not None and (row.status == checks.DOCUMENT or choice is not None or auto_judged):
+            # 문서 줄·자동 판별 줄(애매·대기·실패)·이미 수동 선택을 쓰는 사진: 판별 상태 줄(문서함 판정)은 건드리지 않고 타임라인 선택(이력 줄)만 적는다
+            # (자동 판별 줄을 excluded 로 덮으면 뒤늦게 끝난 판별·문서함 등록과 어긋난다)
             if choice == checks.TIMELINE_EXCLUDE:
                 return PhotoExcludeOut(status="excluded", source="manual")
             shown = choice == checks.TIMELINE_INCLUDE
-            if not shown and row.status == checks.DOCUMENT and row.source == checks.AUTO:
+            if not shown and auto_judged:
+                # 자동 판별 줄은 분석을 통과해 타임라인에 보이는 자동 후보일 때만 뺄 수 있다(보이지 않는 사진은 뺄 것이 없다)
                 shown = _auto_visible(db, group_id, attachment_id)
             if not shown:
                 raise ApiError(409, "not_in_timeline", "타임라인에 있는 사진만 뺄 수 있어요")
@@ -230,10 +236,6 @@ def exclude_from_timeline(
                 db, group_id, attachment_id, user.id, checks.TIMELINE_EXCLUDE
             )
             return PhotoExcludeOut(status="excluded", source="manual")
-        if row is not None and row.status in checks.AUTO_CANDIDATE_STATUSES:
-            # 자동 판별이 확정하지 않은 사진은 분석을 통과해 타임라인에 보이는 자동 후보일 때만 뺄 수 있다(보이지 않는 사진은 뺄 것이 없다)
-            if not _auto_visible(db, group_id, attachment_id):
-                raise ApiError(409, "not_in_timeline", "타임라인에 있는 사진만 뺄 수 있어요")
         outcome = checks.exclude_photo(db, group_id, attachment_id, user.id)
     except SQLAlchemyError:
         db.rollback()
@@ -313,12 +315,19 @@ def _auto_visible(db: Session, group_id: str, attachment_id: str) -> bool:
 def schedule_after_upload(db: Session, group_id: str, uploader_id: str, attachment_id: str) -> None:
     """업로드 직후 타임라인 분석을 뒤에서 맡긴다: 스위치와 ADR 0020 조건을 만족할 때만(아니면 아무것도 하지 않는다). 실패해도 던지지 않는다."""
     try:
-        if timeline_features.enabled() and photo_analysis_consent.allowed_photos(
-            db, group_id, {attachment_id: uploader_id}
-        ):
+        if timeline_features.enabled() and _analysis_allowed(db, group_id, [attachment_id]):
             timeline_features.schedule([attachment_id])
     except Exception as exc:  # noqa: BLE001  업로드를 깨지 않는다
         logger.warning("timeline schedule skipped error=%s", type(exc).__name__)
+
+
+def _still_allowed(attachment_id: str) -> bool:
+    """분석 작업이 결과를 쓰기 직전에 부른다: 지금도 스위치가 켜져 있고 ADR 0020 조건을 만족하는가(새 세션으로 다시 읽는다)."""
+    with SessionLocal() as db:
+        group_id = checks.attachment_group(db, attachment_id)
+        if group_id is None:
+            return False  # 첨부가 지워졌다
+        return attachment_id in _analysis_allowed(db, group_id, [attachment_id])
 
 
 def _encode_cursor(display_at: datetime, message_id: int) -> str:
@@ -338,6 +347,31 @@ def _decode_cursor(before: str) -> tuple[datetime, int]:
         raise ApiError(422, "invalid_cursor", "다음 쪽을 불러올 수 없어요") from None
 
 
+def _plain_timeline(rows: list, limit: int, user: User) -> TimelineOut:
+    """이미지 분석 없이(스위치 꺼짐) DB 순서·커서 그대로 쪽을 만든다. 같은 업로드 묶음은 batch_id 로 앱이 한 카드로 묶는다."""
+    page = rows[:limit]
+    return TimelineOut(
+        items=[
+            TimelinePhotoOut(
+                attachment_id=att_id,
+                message_id=message_id,
+                thumb_url=f"/family-chat/photos/{att_id}?size=thumb",
+                display_at=display_at,
+                taken_at=taken_at,
+                created_at=created_at,
+                batch_id=batch_id,
+                mine=uploader_id == user.id,
+                group_kind="batch" if batch_id else "single",
+                confirmed=True,
+            )
+            for att_id, message_id, display_at, taken_at, created_at, batch_id, uploader_id in page
+        ],
+        next_before=(_encode_cursor(page[-1][2], page[-1][1]) if len(rows) > limit else None),
+        analyzing=0,
+        analysis_failed=0,
+    )
+
+
 def timeline(db: Session, user: User, group_id: str, limit: int, before: str | None) -> TimelineOut:
     """가족 타임라인: 일반 사진으로 확인된 가족 전체방 사진만 촬영일(없으면 보낸 시각) 최신순. 판별 결과를 읽지 못하면 빈 목록이
     아니라 503(fail-closed). 가족 그룹은 로그인한 사용자의 멤버십으로만 정해진다."""
@@ -349,6 +383,12 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
         )  # 업로더의 명시적 포함·제외(문서함 판정과 별개, 모델 결과보다 우선)
         include_ids = {a for a, c in choices.items() if c == checks.TIMELINE_INCLUDE}
         exclude_ids = {a for a, c in choices.items() if c == checks.TIMELINE_EXCLUDE}
+        if not timeline_features.enabled():
+            # 스위치 꺼짐(기본, ADR 0026): 이미지 분석·자동 후보·유사 묶기가 없으므로 DB 커서로 바로 쪽을 나눈다(오래된 사진까지 끝까지 넘겨 본다)
+            rows = checks.list_timeline(
+                db, group_id, limit + 1, cursor, None, include_ids, exclude_ids, None
+            )
+            return _plain_timeline(rows, limit, user)
         auto_ids: list[str] = []
         document_auto: list[str] = []
         state = timeline_features.CandidateState({}, 0, 0)
@@ -403,8 +443,8 @@ def timeline(db: Session, user: User, group_id: str, limit: int, before: str | N
         for a in embed_ok
         if confirmed_embeddings.get(a) is None and timeline_features.failure(a) is None
     ]
-    if missing:
-        timeline_features.schedule(missing[: timeline_features.BACKFILL_PER_REQUEST])
+    if missing:  # 자동 후보 분석과 대기열을 나눠 쓰도록 조회당 절반만
+        timeline_features.schedule(missing[: timeline_features.BACKFILL_PER_REQUEST // 2])
     assigns = timeline_grouping.group_items(
         [
             timeline_grouping.GroupItem(
@@ -505,3 +545,6 @@ def _forget_photo_analysis(db: Session, group_id: str, attachment_id: str) -> No
 memory_hooks.register_member_withdrawn(_forget_uploader_analysis)
 memory_hooks.register_family_disabled(_forget_family_analysis)
 memory_hooks.register_photo_excluded(_forget_photo_analysis)
+timeline_features.set_write_guard(
+    _still_allowed
+)  # 대기 중이던 분석이 자격을 잃은 뒤 결과를 쓰지 않게

@@ -7,7 +7,8 @@ import { photoCheckErrorMessage } from "./photoChecks";
 export const TIMELINE_ENTRY_KEY = "timeline"; // 서랍의 진입 행 key
 export const TIMELINE_TITLE = "가족 타임라인";
 export const TIMELINE_EMPTY = "아직 타임라인에 사진이 없어요";
-export const TIMELINE_EMPTY_HINT = "가족방에 올린 사진이 날짜별로 모여요. 문서처럼 보이는 사진은 빠져요";
+// 서버 기본 설정(자동 후보 꺼짐)에서는 올린 사람이 일반 사진으로 확인했거나 타임라인에 넣은 사진만 보인다(ADR 0026)
+export const TIMELINE_EMPTY_HINT = "가족방에 올린 사진 중 일반 사진으로 확인한 사진이 날짜별로 모여요. 문서처럼 보이는 사진은 빠져요";
 export const TIMELINE_ANALYZING = "사진을 정리하는 중이에요";
 export const REFRESH_LABEL = "새로고침";
 export const SIMILAR_LABEL = "비슷한 사진";

@@ -46,6 +46,10 @@ MEMORY_RESETS = (
     ),  # 타임라인 사진 분석 결과(임베딩) 메모리 캐시. 디스크 파일은 건드리지 않는다. 모듈의 _lock 으로 지킨다
     ("app.features.family_chat.timeline_features", "_inflight"),  # 분석 대기 중인 첨부 id
     (
+        "app.features.family_chat.timeline_features",
+        "_revoked",
+    ),  # 분석 결과를 지운 시각(되살림 방지)
+    (
         "app.features.schedule.agent.choice",
         "_last_event",
     ),  # 방금 다룬 일정 기억('그거 지워줘'의 대상, 10분 유지, #516). 같은 모듈의 _lock 으로 지킨다
@@ -62,6 +66,7 @@ MEMORY_RESETS = (
 MEMORY_LOCKS = {
     ("app.features.family_chat.timeline_features", "_cache"): "_lock",
     ("app.features.family_chat.timeline_features", "_inflight"): "_lock",
+    ("app.features.family_chat.timeline_features", "_revoked"): "_lock",
     ("app.features.schedule.agent.choice", "_pending"): "_lock",
     ("app.features.schedule.agent.choice", "_last_event"): "_lock",
 }
