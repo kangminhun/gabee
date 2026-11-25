@@ -52,6 +52,11 @@ def register_chat_document(
 ) -> None:
     """채팅 문서 첨부 하나를 문서함에 등록한다(읽기 → 저장, 민감 문서는 민감 표시를 붙여 저장). 어떤 실패도 던지지 않는다."""
     try:
+        if not settings.ingest_llm_mask:
+            # Claude 가리기가 꺼져 있으면 로컬 규칙(주민번호 등만 가림, 이름·주소·전화번호는 남음)으로만 가린 문서가 AI 검색 지식베이스에 들어간다.
+            # 그런 문서는 등록하지 않는다(채팅 첨부는 그대로, 외부 호출도 시작하지 않는다). 메인 AI 직접 업로드는 이 경로가 아니라 영향이 없다.
+            logger.info("chat library document held: masking unavailable")
+            return
         if not supported(data, filename):
             return
         with SessionLocal() as db:
@@ -150,6 +155,10 @@ def register_chat_photo(
     """채팅 사진 하나를 판별해서 문서 사진이면 문서함에 등록한다(읽기 → 저장, 민감 문서는 민감 표시를 붙여 저장). 어떤 실패도 던지지 않는다.
     forced 는 사용자가 직접 저장을 눌러 판별을 건너뛰는 경우다."""
     try:
+        if not settings.ingest_llm_mask:
+            # 판별 상태도 바꾸지 않고(사진은 채팅에 남는다) 로컬 규칙으로만 가린 문서를 만들지 않는다. 외부 호출도 시작하지 않는다
+            logger.info("chat library photo held: masking unavailable")
+            return
         with SessionLocal() as db:
             if knowledge_repo.get_by_attachment(db, group_id, attachment_id) is not None:
                 return

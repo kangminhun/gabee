@@ -339,6 +339,13 @@ def save_to_library(db: Session, user: User, group_id: str, attachment_id: str) 
         raise ApiError(
             409, "not_family_room", "가족 전체방에 올린 사진만 가족 문서함에 저장할 수 있어요"
         )
+    if not chat_library.is_registered(db, group_id, attachment_id) and not settings.ingest_llm_mask:
+        # Claude 가리기가 꺼져 있으면 로컬 규칙으로만 가린 문서가 되므로 저장하지 않는다. 판별 상태도 바꾸지 않고 사진은 채팅에 그대로 남는다.
+        raise ApiError(
+            503,
+            "masking_unavailable",
+            "글을 가리는 기능이 꺼져 있어서 지금은 사진을 문서함에 저장할 수 없어요",
+        )
     photo_check_service.mark_document(
         db, group_id, attachment_id, user.id
     )  # D-15: 가족 누구나 문서로 저장 가능. 상태를 문서(수동)로 맞춘다(자동 판별이 못 바꾼다)
