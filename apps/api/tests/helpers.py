@@ -50,3 +50,12 @@ def chat_masking_like_service(monkeypatch) -> None:
 
     monkeypatch.setattr(settings, "ingest_llm_mask", True)
     monkeypatch.setattr(llm_ingest, "mask", mask)
+
+
+def family_ai_consent_like_service(monkeypatch) -> None:
+    """가족 채팅 문서·사진 등록 시험의 기본 전제: 가족 AI 동의가 켜진 가족(운영에서 등록이 일어나는 조건).
+    가족 채팅 목적의 외부 전송은 동의가 있을 때만 일어나므로(보안 A), 등록 동작을 확인하는 기존 시험은 이 전제에서 돈다.
+    동의가 없을 때의 동작(보류·외부 호출 0회·처리 중 철회)은 `ai_assistant/tests/test_chat_external_consent_minimal.py` 가 실제 동의 확인으로 시험한다."""
+    from app.shared.llm import consent_gate
+
+    monkeypatch.setattr(consent_gate, "family_ai_allowed", lambda group_id: True)
