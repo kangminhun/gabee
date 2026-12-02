@@ -22,8 +22,10 @@ module.exports = ({ config }) => {
           appID: META_APP_ID,
           clientToken,
           displayName: config.name,
-          // 앱 코드(src/shared/meta)가 Expo Go 가 아닌지 확인한 뒤에 직접 켠다
-          isAutoInitEnabled: false,
+          // 안드로이드는 자동 시작을 켜야 "앱 설치" 이벤트가 메타에 잡힌다. JS 의 initializeSDK() 는 너무 늦다
+          // (react-native-fbsdk-next #598, docs/features/meta-sdk.md). 네이티브 빌드에만 들어가는 값이라 Expo Go 와는 상관없고,
+          // 토큰이 없는 빌드는 그대로 끈다.
+          isAutoInitEnabled: clientToken.length > 0,
           // 켠 뒤에는 설치·실행 이벤트를 SDK 가 자동으로 기록한다
           autoLogAppEventsEnabled: true,
           // 안드로이드 광고 ID(사용자가 휴대폰 설정에서 지우거나 끌 수 있다). 개인정보처리방침 4·5항 참고
