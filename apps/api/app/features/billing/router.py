@@ -1,8 +1,11 @@
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 
+from app.features.family_group.models import User
 from app.shared.auth import current_group_id, current_user
+from app.shared.config import settings
 from app.shared.db import get_db
+from app.shared.errors import ApiError
 from app.shared.llm import agent_chat as agent_chat_service
 from app.shared.llm.schemas import (
     AgentChatIn,
@@ -11,7 +14,7 @@ from app.shared.llm.schemas import (
     AgentConfirmOut,
 )
 
-from . import agent, service
+from . import agent, chat_share, service  # noqa: F401  (chat_share: import 하면 공유 카드의 정산 내용 만들기가 등록된다)
 from .schemas import (
     AllowanceApproveIn,
     AllowanceMoneyIn,
@@ -22,6 +25,7 @@ from .schemas import (
     AllowanceRequestIn,
     ExpenseCreate,
     ExpenseOut,
+    ExpenseUpdate,
     ManagerOut,
     ManagerSet,
     MinorsSet,
@@ -30,6 +34,7 @@ from .schemas import (
     MonthlyResult,
     PaymentCreate,
     Reminder,
+    ReminderCheck,
     Settlement,
     SettleRequest,
     SettleTagOut,
@@ -43,6 +48,12 @@ from .schemas import (
 )
 
 router = APIRouter(prefix="/billing", tags=["billing"])
+
+
+def require_subscription_api() -> None:
+    """구독·통신비 서버 API 스위치(SUBSCRIPTION_API_ENABLED). 닫혀 있으면 /billing/subscriptions* 요청을 403 subscription_disabled 로 막는다."""
+    if not settings.subscription_api_enabled:
+        raise ApiError(403, "subscription_disabled", "구독 기능은 지금 사용할 수 없어요")
 
 
 @router.get("/expenses", response_model=list[ExpenseOut])
@@ -64,12 +75,27 @@ def create_expense(
     return service.create(db, group_id, user.id, body)
 
 
+@router.patch("/expenses/{expense_id}", response_model=ExpenseOut)
+def update_expense(
+    expense_id: str,
+    body: ExpenseUpdate,
+    user=Depends(current_user),
+    group_id: str = Depends(current_group_id),
+    db: Session = Depends(get_db),
+) -> ExpenseOut:
+    """내가 낸 지출의 제목·금액·날짜·카테고리를 고친다(보낸 값만). 정산하기를 마친 지출과 송금 완료가 있는 달은 400 `expense_not_editable`."""
+    return service.update_my_expense(db, group_id, user.id, expense_id, body)
+
+
 @router.delete("/expenses/{expense_id}", status_code=204)
 def delete_expense(
-    expense_id: str, group_id: str = Depends(current_group_id), db: Session = Depends(get_db)
+    expense_id: str,
+    user=Depends(current_user),
+    group_id: str = Depends(current_group_id),
+    db: Session = Depends(get_db),
 ) -> Response:
-    """소프트 삭제: 행은 남기고 `deleted_at` 만 채운다."""
-    service.delete_expense(db, group_id, expense_id)
+    """소프트 삭제: 행은 남기고 `deleted_at` 만 채운다. 수정과 같은 규칙(내가 낸 지출만, 정산하기 전만, 송금 완료가 있는 달은 잠금)이고 어긋나면 400 `expense_not_deletable`."""
+    service.delete_my_expense(db, group_id, user.id, expense_id)
     return Response(status_code=204)
 
 
@@ -152,12 +178,25 @@ def settlement_reminder(
     return service.reminder(db, group_id, user, on)
 
 
+@router.post("/settlement/reminders/check", response_model=ReminderCheck)
+def check_settlement_reminders(
+    user=Depends(current_user),
+    group_id: str = Depends(current_group_id),
+    db: Session = Depends(get_db),
+) -> ReminderCheck:
+    """앱 홈을 열 때 부른다. 내 정산 재알림(보낼 돈 알림 후 24시간, 송금 완료 전)을 알림함에 한 번만 남긴다."""
+    return ReminderCheck(created=service.check_settlement_reminders(db, group_id, user))
+
+
 @router.post("/settlement/payments", response_model=Settlement, status_code=201)
 def mark_paid(
-    body: PaymentCreate, group_id: str = Depends(current_group_id), db: Session = Depends(get_db)
+    body: PaymentCreate,
+    user: User = Depends(current_user),
+    group_id: str = Depends(current_group_id),
+    db: Session = Depends(get_db),
 ) -> Settlement:
     """송금 목록에 있는 송금 하나를 '송금 완료'로 표시한다."""
-    return service.mark_paid(db, group_id, body)
+    return service.mark_paid(db, group_id, body, user.id)
 
 
 @router.delete("/settlement/payments/{payment_id}", response_model=Settlement)
@@ -167,14 +206,22 @@ def undo_paid(
     return service.undo_paid(db, group_id, payment_id)
 
 
-@router.get("/subscriptions", response_model=SubscriptionList)
+@router.get(
+    "/subscriptions",
+    dependencies=[Depends(require_subscription_api)],
+    response_model=SubscriptionList,
+)
 def list_subscriptions(
     group_id: str = Depends(current_group_id), db: Session = Depends(get_db)
 ) -> SubscriptionList:
     return service.list_subscriptions(db, group_id)
 
 
-@router.get("/subscriptions/catalog", response_model=SubscriptionCatalog)
+@router.get(
+    "/subscriptions/catalog",
+    dependencies=[Depends(require_subscription_api)],
+    response_model=SubscriptionCatalog,
+)
 def subscription_catalog(
     group_id: str = Depends(current_group_id), db: Session = Depends(get_db)
 ) -> SubscriptionCatalog:
@@ -182,7 +229,12 @@ def subscription_catalog(
     return service.subscription_catalog(db, group_id)
 
 
-@router.post("/subscriptions", response_model=SubscriptionOut, status_code=201)
+@router.post(
+    "/subscriptions",
+    dependencies=[Depends(require_subscription_api)],
+    response_model=SubscriptionOut,
+    status_code=201,
+)
 def create_subscription(
     body: SubscriptionCreate,
     user=Depends(current_user),
@@ -193,7 +245,11 @@ def create_subscription(
     return service.create_subscription(db, group_id, user, body)
 
 
-@router.get("/subscriptions/upcoming", response_model=UpcomingPayments)
+@router.get(
+    "/subscriptions/upcoming",
+    dependencies=[Depends(require_subscription_api)],
+    response_model=UpcomingPayments,
+)
 def upcoming_payments(
     on: str | None = None,
     user=Depends(current_user),
@@ -204,7 +260,11 @@ def upcoming_payments(
     return service.upcoming_payments(db, group_id, user, on)
 
 
-@router.get("/subscriptions/monthly", response_model=MonthlyPlan)
+@router.get(
+    "/subscriptions/monthly",
+    dependencies=[Depends(require_subscription_api)],
+    response_model=MonthlyPlan,
+)
 def monthly_plan(
     month: str | None = None,
     group_id: str = Depends(current_group_id),
@@ -214,7 +274,12 @@ def monthly_plan(
     return service.monthly_plan(db, group_id, month or service.this_month())
 
 
-@router.post("/subscriptions/monthly", response_model=MonthlyResult, status_code=201)
+@router.post(
+    "/subscriptions/monthly",
+    dependencies=[Depends(require_subscription_api)],
+    response_model=MonthlyResult,
+    status_code=201,
+)
 def generate_monthly(
     body: MonthlyGenerate,
     group_id: str = Depends(current_group_id),
@@ -224,7 +289,11 @@ def generate_monthly(
     return service.generate_monthly(db, group_id, body.month)
 
 
-@router.patch("/subscriptions/{item_id}", response_model=SubscriptionOut)
+@router.patch(
+    "/subscriptions/{item_id}",
+    dependencies=[Depends(require_subscription_api)],
+    response_model=SubscriptionOut,
+)
 def update_subscription(
     item_id: str,
     body: SubscriptionPatch,
@@ -235,7 +304,9 @@ def update_subscription(
     return service.update_subscription(db, group_id, item_id, body)
 
 
-@router.delete("/subscriptions/{item_id}", status_code=204)
+@router.delete(
+    "/subscriptions/{item_id}", dependencies=[Depends(require_subscription_api)], status_code=204
+)
 def delete_subscription(
     item_id: str, group_id: str = Depends(current_group_id), db: Session = Depends(get_db)
 ) -> Response:

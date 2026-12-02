@@ -6,7 +6,7 @@
 정산·돌봄 에이전트는 기본 한도·일정 에이전트와 따로 센다(`ai_tab_agent_*` 설정).
 
 결과는 캐시하지 않는다(`cache_key=None`): 그때그때 DB 를 읽은 답이고, 쓰기 제안 토큰은 한 번만 쓸 수 있어서다(캐시에 가계·위치 내용이 복사되는 것도 막는다).
-사용자 문장은 외부로 나가기 전에 개인정보를 가린다(일정 에이전트와 같은 `mask_text`). 도구 결과(이름·금액·좌표)는 답에 필요해서 가리지 않는다.
+사용자 문장은 외부로 나가기 전에 개인정보를 가린다(일정 에이전트와 같은 `mask_text`). 도구 결과(이름·금액·좌표)는 답에 필요해서 가리지 않는다(정산 읽기 도구만 예외로 제목·메모 칸의 전화·카드·계좌 같은 형식 값을 `billing/agent.py` 에서 가린다).
 """
 
 import logging
@@ -26,9 +26,8 @@ from .agent import AgentReply
 log = logging.getLogger(__name__)
 
 BILLING_FEATURE = "billing_agent"
-CARE_FEATURE = "care_agent"
 FAMILY_CHAT_FEATURE = "family_chat_agent"
-FEATURES = (BILLING_FEATURE, CARE_FEATURE, FAMILY_CHAT_FEATURE)
+FEATURES = (BILLING_FEATURE, FAMILY_CHAT_FEATURE)
 
 
 def register() -> None:

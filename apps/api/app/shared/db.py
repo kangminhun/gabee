@@ -43,16 +43,26 @@ def get_db() -> Iterator[Session]:
 def import_all_models() -> None:
     """모든 기능의 models 모듈을 불러와 Base.metadata 에 테이블을 등록한다.
     init_db() 와 alembic/env.py 가 함께 쓴다."""
+    from app.features.acquisition import models as _acquisition  # noqa: F401
+    from app.features.admin_alerts import models as _admin_alerts  # noqa: F401
+    from app.features.admin_drafts import models as _admin_drafts  # noqa: F401
     from app.features.ai_assistant import models as _ai  # noqa: F401
     from app.features.ai_assistant.knowledge import models as _knowledge  # noqa: F401
     from app.features.billing import models as _billing  # noqa: F401
-    from app.features.care import models as _care  # noqa: F401
     from app.features.family_chat import models as _chat  # noqa: F401
     from app.features.family_group import models as _group  # noqa: F401
+    from app.features.family_memory import models as _family_memory  # noqa: F401
+    from app.features.notices import models as _notices  # noqa: F401
+    from app.features.ops_admin import models as _ops_admin  # noqa: F401
+    from app.features.play import models as _play  # noqa: F401
     from app.features.schedule import models as _schedule  # noqa: F401
+    from app.features.support import models as _support  # noqa: F401
+    from app.features.usage import models as _usage  # noqa: F401
+    from app.features.weekly_news import models as _weekly_news  # noqa: F401
     from app.shared import ai_usage as _ai_usage  # noqa: F401
     from app.shared import location_consent as _consent  # noqa: F401
     from app.shared import notifications as _notifications  # noqa: F401
+    from app.shared import push_models as _push_models  # noqa: F401
     from app.shared import used_proposals as _used_proposals  # noqa: F401
 
 

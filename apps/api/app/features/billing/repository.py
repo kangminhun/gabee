@@ -1,6 +1,9 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.features.family_group.models import GroupMember, User
+from app.shared.notifications import Notification
+
 from .models import (
     AllowanceEntry,
     AllowancePlan,
@@ -10,6 +13,25 @@ from .models import (
     SettlementPayment,
     SubscriptionItem,
 )
+
+
+def member_names(db: Session, group_id: str) -> list[tuple[str, ...]]:
+    """이 그룹 구성원의 이름 사전(실제 이름, 표시 이름 묶음). ``family_chat.ai_repository.member_names``와
+    같은 조회·묶음 규칙(가명화 세션에 그대로 넘긴다)."""
+    rows = db.execute(
+        select(User.name, GroupMember.display_name)
+        .join(GroupMember, GroupMember.user_id == User.id)
+        .where(GroupMember.group_id == group_id)
+    ).all()
+    people: set[tuple[str, ...]] = set()
+    for name, display in rows:
+        real = " ".join((name or "").split())
+        shown = " ".join((display or "").split())
+        if real:
+            people.add((real, shown) if shown and shown != real else (real,))
+        elif shown:
+            people.add((shown,))
+    return sorted(people)
 
 
 def add(db: Session, expense: Expense) -> Expense:
@@ -183,3 +205,18 @@ def get_request(
             AllowanceRequest.child_id == child_id,
         )
     )
+
+
+def settlement_notice_rows(
+    db: Session, group_id: str, user_id: str
+) -> list[tuple[str, str | None, object]]:
+    """이 사용자가 받은 정산 알림(정산 내역 업데이트·재알림)의 (사건, 월, 만든 시각). 재알림을 이미 보냈는지도 여기서 본다."""
+    rows = db.execute(
+        select(Notification.event, Notification.target_id, Notification.created_at).where(
+            Notification.group_id == group_id,
+            Notification.user_id == user_id,
+            Notification.kind == "billing",
+            Notification.event.in_(("settlement_updated", "settlement_remind")),
+        )
+    ).all()
+    return [(r[0], r[1], r[2]) for r in rows]

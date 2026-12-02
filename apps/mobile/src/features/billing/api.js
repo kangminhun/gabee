@@ -206,3 +206,16 @@ export const getReminder = () => apiFetch(`/billing/settlement/reminder${DEV_TOD
  * @returns {Promise<{ show: boolean, within_days: number, items: { id: string, kind: "ott" | "telecom", name: string, amount: number | null, due_date: string, days_left: number, expense_made: boolean }[] }>}
  */
 export const getUpcomingPayments = () => apiFetch(`/billing/subscriptions/upcoming${DEV_TODAY ? `?on=${DEV_TODAY}` : ""}`);
+
+/**
+ * 정산 재알림 확인. 앱 홈을 열 때 부른다. 내 몫이 대상이면 서버가 알림함에 재알림을 한 번 남긴다(대부분 created 0).
+ * @returns {Promise<{ created: number }>}
+ */
+export const checkSettlementReminders = () => apiFetch("/billing/settlement/reminders/check", { method: "POST" });
+
+/**
+ * 내가 낸 지출의 제목·금액·날짜를 고친다(보낸 것만). 정산하기를 마쳤거나 송금 완료가 있는 달이면 400 `expense_not_editable`.
+ * @param {string} id 지출 id @param {{ title?: string, amount?: number, date?: string }} patch
+ * @returns {Promise<{ id: string, title: string, amount: number, date: string }>}
+ */
+export const updateExpense = (id, patch) => apiFetch(`/billing/expenses/${id}`, { method: "PATCH", body: patch });

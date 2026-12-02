@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "gabee",
+    "scheme": ["gabee", "com.kangminhun.gabee"],
     "userInterfaceStyle": "light",
     "ios": {
       "icon": "./assets/images/icon.png",
@@ -17,7 +17,23 @@
         "backgroundColor": "#FFF7E3",
         "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "googleServicesFile": "./google-services.json",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO"
+      ],
+      "blockedPermissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE_LOCATION"
+      ]
     },
     "web": {
       "output": "server",
@@ -55,15 +71,34 @@
         {
           "locationAlwaysAndWhenInUsePermission": "가비가 내가 동의한 가족에게만 내 위치를 공유하려고 위치를 사용해요.",
           "locationWhenInUsePermission": "가비가 내가 동의한 가족에게만 내 위치를 공유하려고 위치를 사용해요.",
-          "isAndroidBackgroundLocationEnabled": true,
-          "isAndroidForegroundServiceEnabled": true,
-          "isIosBackgroundLocationEnabled": true
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false,
+          "isIosBackgroundLocationEnabled": false
         }
       ],
-      "expo-secure-store"
+      [
+        "expo-notifications",
+        {
+          "color": "#B7791C"
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "가비가 말로 묻는 내용을 글자로 바꾸려고 마이크를 사용해요.",
+          "speechRecognitionPermission": "가비가 말로 묻는 내용을 글자로 바꾸려고 음성 인식을 사용해요."
+        }
+      ]
     ],
     "experiments": {
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "45e458f3-38e9-4bce-a9b4-f13169df63bd"
+      }
     }
   }
 }

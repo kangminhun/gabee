@@ -3,12 +3,15 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from sqlalchemy import select
 
 from app.features.family_group.models import GroupMember, Invite, InviteAttempt, JoinRequest
 from app.shared.config import settings
 from app.shared.db import SessionLocal
 from tests.helpers import signup
+
+pytestmark = pytest.mark.usefixtures("approval_required")  # 이 파일은 승인 대기 흐름을 본다
 
 P = "/family-group"
 PASSWORD = "Sunny-day-2026"
@@ -32,9 +35,16 @@ def account(client, login_id, name=None):
     return {"Authorization": f"Bearer {token}"}, r.json()["user"]["id"]
 
 
-def create_group(client, headers, name="우리 가족"):
+def create_group(client, headers, name="우리 가족", auto_approve=False):
+    """가족을 만든다. 이 파일의 시험은 '승인 대기 → 관리자 승인' 흐름을 보므로 자동 승인(서버 기본 켜짐)을 명시적으로 끈다.
+    자동 승인 자체를 보려면 auto_approve=True 로 부른다."""
     r = client.post(f"{P}/groups", json={"name": name}, headers=headers)
     assert r.status_code == 201, r.text
+    group = r.json()
+    if auto_approve:
+        return group
+    r = client.put(f"{P}/groups/invites/settings", json={"auto_approve": False}, headers=headers)
+    assert r.status_code == 200, r.text
     return r.json()
 
 
@@ -102,7 +112,8 @@ def test_invite_request_approve_flow(client):
     assert seen["invite_code"] is None and seen["my_role"] == "member"
 
 
-def test_reject_does_not_refund_the_use_and_a_new_code_works(client):
+def test_reject_does_not_refund_the_use_and_a_new_code_works(client, monkeypatch):
+    monkeypatch.setattr(settings, "invite_max_uses", 1)  # 서버 기본은 20회라 1회용으로 고정한다
     owner, _ = account(client, "owner_kim")
     group = create_group(client, owner)
     guest, guest_id = account(client, "guest_lee")
@@ -123,7 +134,8 @@ def test_reject_does_not_refund_the_use_and_a_new_code_works(client):
 
 
 # ---------- 초대 코드 ----------
-def test_code_is_single_use_expires_and_can_be_revoked(client):
+def test_code_is_single_use_expires_and_can_be_revoked(client, monkeypatch):
+    monkeypatch.setattr(settings, "invite_max_uses", 1)  # 서버 기본은 20회라 1회용으로 고정한다
     owner, _ = account(client, "owner_kim")
     group = create_group(client, owner)
     a, _ = account(client, "guest_a")
@@ -271,7 +283,8 @@ def test_simultaneous_approvals_only_one_wins(client):
     assert list(members_of(group["id"]).values()).count("member") == 1
 
 
-def test_one_use_code_submitted_by_many_people_at_once_creates_one_request(client):
+def test_one_use_code_submitted_by_many_people_at_once_creates_one_request(client, monkeypatch):
+    monkeypatch.setattr(settings, "invite_max_uses", 1)  # 서버 기본은 20회라 1회용으로 고정한다
     owner, _ = account(client, "owner_kim")
     group = create_group(client, owner)
     guests = [account(client, f"guest_{i}")[0] for i in range(5)]
@@ -312,7 +325,7 @@ def test_wrong_codes_lock_the_account_for_the_window_then_unlock(client):
 
 
 # ---------- 익명(레거시 토큰) 계정도 승인 대기를 거친다 ----------
-GROUP_APIS = ("/family-chat/messages", "/schedule/events", "/billing/expenses", "/care/records")
+GROUP_APIS = ("/family-chat/messages", "/schedule/events", "/billing/expenses")
 
 
 def test_anonymous_accounts_need_approval_even_with_a_legacy_code(client):
@@ -459,3 +472,35 @@ def test_groups_stay_isolated_after_approval(client):
     me = client.get(f"{P}/groups/me", headers=guest).json()
     assert me["id"] == group_a["id"] and me["id"] != group_b["id"]
     assert client.get(f"{P}/groups/me/join-requests", headers=guest).json()["code"] == "not_manager"
+
+
+def test_auto_approve_race_on_membership_returns_already_member_not_500(client, monkeypatch):
+    """자동 승인에서 같은 사람의 동시 중복 제출: 먼저 온 요청이 이미 구성원으로 넣었는데 이 요청은 그걸 못 보고 지나가
+    group_members 기본 키 위반이 나도 500 이 아니라 순서대로 온 두 번째 제출과 같은 409(already_member)를 준다."""
+    from app.features.family_group import join_repository as jrepo
+
+    owner, _ = account(client, "owner_kim")
+    group = create_group(client, owner, auto_approve=True)
+    # 이 파일은 승인 대기가 기본이라(approval_required) 자동 승인을 명시적으로 켠다
+    on = client.put(f"{P}/groups/invites/settings", json={"auto_approve": True}, headers=owner)
+    assert on.status_code == 200, on.text
+    guest, guest_id = account(client, "guest_lee")
+    first = join(client, guest, group["invite_code"])
+    assert first.status_code == 200 and first.json()["status"] == "approved"
+
+    real, seen = jrepo.get_membership, {"skipped": False}
+
+    def racing(db, group_id, user_id):
+        if user_id == guest_id and not seen["skipped"]:
+            seen["skipped"] = True
+            return None  # 사이에 다른 요청이 넣은 구성원을 이 요청은 아직 보지 못한 시점
+        return real(db, group_id, user_id)
+
+    monkeypatch.setattr(jrepo, "get_membership", racing)
+    r = join(client, guest, group["invite_code"])
+    assert seen["skipped"] and r.status_code == 409, r.text
+    assert r.json()["code"] == "already_member"
+    with SessionLocal() as db:
+        assert len(db.scalars(select(JoinRequest)).all()) == 1  # 실패한 시도의 요청은 남지 않는다
+        assert db.scalars(select(Invite)).one().use_count == 1  # 사용 횟수도 되돌아간다
+    assert len(members_of(group["id"])) == 2

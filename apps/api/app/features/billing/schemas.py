@@ -19,7 +19,7 @@ class ExpenseCreate(BaseModel):
 
 
 class ExpenseUpdate(BaseModel):
-    """지출에서 바꿀 값만 보낸다(에이전트의 수정 제안 전용 — 아직 REST 로 열지 않았다). 나눌 사람·낸 사람은 바꾸지 않는다."""
+    """지출에서 바꿀 값만 보낸다(에이전트의 수정 제안과 앱의 지출 수정 PATCH 가 같이 쓴다). 나눌 사람·낸 사람은 바꾸지 않는다."""
 
     title: str | None = Field(default=None, min_length=1, max_length=120)
     amount: int | None = Field(default=None, gt=0)
@@ -338,3 +338,9 @@ class AllowanceOut(BaseModel):
         AllowanceRequestOut
     ] = []  # 대기 중인 요청 먼저, 그 뒤 최근 처리한 요청(최대 10건)
     months: list[AllowanceMonth] = []  # 최근 6개월 받은 돈·쓴 돈(최신 달부터)
+
+
+class ReminderCheck(BaseModel):
+    """정산 재알림 확인 결과. created 는 이번에 알림함에 새로 남긴 재알림 수(대부분 0)."""
+
+    created: int

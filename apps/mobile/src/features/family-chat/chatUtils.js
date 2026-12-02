@@ -1,5 +1,7 @@
 // 채팅방 순수 함수 모음(화면·훅과 분리해 시험한다). 대화 글자는 여기서 어디에도 기록하지 않는다.
 
+import { isAlbumPhoto } from "./album";
+
 export const MAX_TEXT = 2000;
 export const POLL_BASE_MS = 3000;
 export const POLL_MAX_MS = 30000;
@@ -129,7 +131,7 @@ export function groupByDay(messages) {
  * @returns {boolean}
  */
 export function shouldShowName(prev, cur) {
-  return !prev || prev.user_id !== cur.user_id;
+  return !prev || prev.deleted || prev.user_id !== cur.user_id; // 앞이 지운 줄(가운데 안내)이면 누가 보냈는지 이름을 보인다
 }
 
 /**
@@ -139,7 +141,7 @@ export function shouldShowName(prev, cur) {
  * @returns {boolean}
  */
 export function shouldShowTime(cur, next) {
-  if (!next || next.user_id !== cur.user_id) return true;
+  if (!next || next.deleted || next.user_id !== cur.user_id) return true; // 다음이 지운 줄이면 이 메시지의 시각을 보인다
   if (next.status === "sending" || next.status === "failed") return true;
   const a = parseTime(cur.created_at);
   const b = parseTime(next.created_at);
@@ -148,21 +150,86 @@ export function shouldShowTime(cur, next) {
 }
 
 /**
- * FlatList 에 넣을 줄 목록: 날짜 구분선과 메시지.
- * @param {object[]} messages 오름차순
- * @returns {({ type: "day", key: string, label: string } | { type: "message", key: string, message: object, showName: boolean, showTime: boolean })[]}
+ * "여기까지 읽었습니다" 구분선을 놓을 자리: 구분선 바로 아래에 올 서버 메시지의 id. 없으면 null.
+ * 기준(lastRead) 보다 id 가 큰 첫 서버 메시지 앞이다(임시·실패·가비 개인 답 제외, 삭제된 메시지는 센다).
+ * 그 이후 서버 메시지 중 내가 보낸 것이 아닌 것이 하나도 없거나, 안 읽은 수가 0 이거나, 기준이 없으면 null.
+ * 기준이 불러온 목록보다 오래돼 목록 전체가 안 읽은 쪽이면 가장 오래된 메시지가 첫 안 읽은 메시지라 맨 위에 놓인다.
+ * @param {object[]} messages 오름차순(chat.messages)
+ * @param {{ lastRead: number, unread: number } | null | undefined} baseline 입장 시점의 읽음 위치와 안 읽은 수
+ * @param {string | null | undefined} myId
+ * @returns {number | null}
  */
-export function buildItems(messages) {
+export function unreadDividerId(messages, baseline, myId) {
+  if (!baseline || !(baseline.unread > 0)) return null;
+  const lastRead = Number(baseline.lastRead) || 0;
+  const server = messages.filter((m) => !m.clientId && !m.localNote && !isTemp(m) && Number.isFinite(serverId(m)));
+  const first = server.findIndex((m) => serverId(m) > lastRead);
+  if (first < 0) return null;
+  if (!server.slice(first).some((m) => !myId || m.user_id !== myId)) return null;
+  return serverId(server[first]);
+}
+
+/**
+ * 같은 사람이 같은 묶음 번호(batch_id)로 연달아 올린 사진을 한 덩어리로 모은다(2장 이상일 때만). 그 외 메시지는 한 개씩 그대로다.
+ * @param {object[]} messages 같은 날짜의 메시지(오름차순)
+ * @returns {object[][]} 덩어리 목록(앨범이면 2개 이상)
+ */
+function runsOf(messages) {
+  const runs = [];
+  for (const m of messages) {
+    const last = runs[runs.length - 1];
+    const prev = last?.[last.length - 1];
+    if (prev && isAlbumPhoto(m) && isAlbumPhoto(prev) && prev.user_id === m.user_id && prev.attachment.batch_id === m.attachment.batch_id) last.push(m);
+    else runs.push([m]);
+  }
+  return runs;
+}
+
+/**
+ * 줄 하나가 이 서버 메시지를 담고 있는지(앨범 안에 숨은 사진도 센다). 검색·고정·답장 원본으로 이동할 때 줄을 찾는 데 쓴다.
+ * @param {{ type: string, message?: object, album?: object[] }} item buildItems 의 줄
+ * @param {number | string} messageId
+ * @returns {boolean}
+ */
+export function itemHasMessage(item, messageId) {
+  if (item?.type !== "message") return false;
+  const id = String(messageId);
+  if (item.album) return item.album.some((m) => String(m.id) === id);
+  return String(item.message.id) === id;
+}
+
+/**
+ * FlatList 에 넣을 줄 목록: 날짜 구분선, (있으면) 안 읽음 구분선, 메시지(같은 묶음의 사진은 album 이 있는 한 줄).
+ * 안 읽음 구분선은 dividerBeforeId 메시지 바로 앞에 끼우므로 그 메시지가 날짜의 첫 줄이면 날짜 줄 다음에 온다(앨범 안이면 앨범 앞).
+ * 앨범 줄의 message 는 마지막 사진이다(시각·읽음·반응 기준). 이름은 앨범 앞 메시지, 시각은 앨범 뒤 메시지로 정하고 key 는 첫 사진이다.
+ * @param {object[]} messages 오름차순
+ * @param {{ dividerBeforeId?: number | null }} [options] dividerBeforeId: unreadDividerId 의 결과
+ * @returns {({ type: "day", key: string, label: string } | { type: "unread", key: string } | { type: "message", key: string, message: object, album?: object[], showName: boolean, showTime: boolean })[]}
+ */
+export function buildItems(messages, { dividerBeforeId = null } = {}) {
   const items = [];
+  let dividerDone = dividerBeforeId == null;
   for (const g of groupByDay(messages)) {
     items.push({ type: "day", key: `day-${g.key}`, label: g.label });
-    g.messages.forEach((message, i) => {
+    const runs = runsOf(g.messages);
+    runs.forEach((run, i) => {
+      const first = run[0];
+      const last = run[run.length - 1];
+      let justAfterDivider = false;
+      if (!dividerDone && run.some((m) => !m.clientId && !m.localNote && serverId(m) === dividerBeforeId)) {
+        items.push({ type: "unread", key: "unread-divider" });
+        dividerDone = true;
+        justAfterDivider = true;
+      }
+      const prev = runs[i - 1]?.[runs[i - 1].length - 1];
+      const next = runs[i + 1]?.[0];
       items.push({
         type: "message",
-        key: `m-${message.clientId ?? message.id}`,
-        message,
-        showName: shouldShowName(g.messages[i - 1], message),
-        showTime: shouldShowTime(message, g.messages[i + 1]),
+        key: `m-${first.clientId ?? first.id}`,
+        message: last,
+        ...(run.length > 1 ? { album: run } : {}),
+        showName: justAfterDivider || shouldShowName(prev, first), // 구분선 바로 아래 메시지는 이름을 다시 보인다
+        showTime: shouldShowTime(last, next),
       });
     });
   }
@@ -194,7 +261,8 @@ export function canSend(text) {
  */
 export function previewText(message, myId = null) {
   if (!message) return "아직 대화가 없어요";
-  const body = String(message.text ?? "").replace(/\s+/g, " ").trim() || (message.attachment ? "사진" : "");
+  if (message.deleted) return "삭제된 메시지입니다";
+  const body = String(message.text ?? "").replace(/\s+/g, " ").trim() || (message.attachment ? (message.attachment.kind === "file" ? "파일" : "사진") : "");
   return myId && message.user_id === myId ? `나: ${body}` : body;
 }
 
@@ -340,17 +408,17 @@ export function shouldSendOnEnter(event, platform) {
 }
 
 /**
- * 고정·해제 오류를 사용자 문장으로(메시지 글자는 넣지 않는다). 서버 코드 이름에 기대지 않고 상태로도 알아본다.
+ * 게시판 오류(올리기·내리기·숨기기)를 사용자 문장으로(메시지 글자는 넣지 않는다). 서버 코드 이름에 기대지 않고 상태로도 알아본다.
  * @param {{ code?: string, status?: number } | null | undefined} error
- * @param {"pin" | "unpin"} [action] 해제 중 404 는 "이미 해제된 고정"이다
+ * @param {"pin" | "unpin" | "hide" | "show"} [action] 올리기가 아닌 동작 중 404 는 "이미 내려갔거나 볼 수 없는 공지"다(서버가 공지 없음과 방 접근 불가를 같은 404 로 준다)
  * @returns {string}
  */
 export function pinErrorMessage(error, action = "pin") {
-  if (error?.code === "not_pinnable") return "사진이나 빈 메시지는 고정할 수 없어요";
-  if (error?.code === "invalid_message") return "이 대화방의 메시지가 아니라 고정할 수 없어요";
+  if (error?.code === "not_pinnable") return "사진이나 빈 메시지는 게시판에 올릴 수 없어요";
+  if (error?.code === "invalid_message") return "이 대화방의 메시지가 아니라 게시판에 올릴 수 없어요";
   if (error?.status === 429) return "너무 자주 바꿨어요. 잠시 뒤에 다시 해 주세요";
   if (error?.code === "pin_changed" || error?.status === 409) return "다른 사람이 방금 바꿨어요. 다시 확인해 주세요";
-  if (error?.status === 404) return action === "unpin" ? "이미 해제된 고정이에요" : "대화방을 찾을 수 없거나 권한이 없어요";
+  if (error?.status === 404) return action !== "pin" ? "이미 내려갔거나 볼 수 없는 공지예요" : "대화방을 찾을 수 없거나 권한이 없어요";
   return roomErrorMessage(error);
 }
 

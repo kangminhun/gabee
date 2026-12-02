@@ -4,9 +4,14 @@ from sqlalchemy.orm import Session
 from app.shared.auth import current_group_id, current_user
 from app.shared.db import get_db
 
-from . import service
+from . import (
+    chat_share,  # noqa: F401  (import 하면 공유 카드의 일정 내용 만들기가 등록된다)
+    news_source,  # noqa: F401  (import 하면 주간 뉴스의 일정 재료 읽기가 등록된다)
+    service,
+)
 from . import together as request_service
 from .agent.router import router as agent_router
+from .check_router import router as check_router
 from .models import Event, EventTopic
 from .schemas import (
     CheckBody,
@@ -15,7 +20,9 @@ from .schemas import (
     EventUpdate,
     RequestAnswer,
     RequestCreate,
+    RequestMemo,
     RequestOut,
+    RequestRecipients,
     SharingOut,
     TopicCreate,
     TopicOut,
@@ -158,6 +165,28 @@ def answer_request(
     return request_service.answer(db, group_id, user.id, request_id, body)
 
 
+@router.put("/requests/{request_id}/recipients", response_model=RequestOut)
+def change_request_recipients(
+    request_id: str,
+    body: RequestRecipients,
+    user=Depends(current_user),
+    group_id: str = Depends(current_group_id),
+    db: Session = Depends(get_db),
+) -> dict:
+    return request_service.change_recipients(db, group_id, user.id, request_id, body)
+
+
+@router.put("/requests/{request_id}/memo", response_model=RequestOut)
+def change_request_memo(
+    request_id: str,
+    body: RequestMemo,
+    user=Depends(current_user),
+    group_id: str = Depends(current_group_id),
+    db: Session = Depends(get_db),
+) -> dict:
+    return request_service.change_memo(db, group_id, user.id, request_id, body.memo)
+
+
 @router.post("/requests/{request_id}/cancel", response_model=RequestOut)
 def cancel_request(
     request_id: str,
@@ -166,3 +195,7 @@ def cancel_request(
     db: Session = Depends(get_db),
 ) -> dict:
     return request_service.cancel(db, group_id, user.id, request_id)
+
+
+# 데일리 체크: /schedule/check/... (맨 뒤에 붙여 기존 일정 API 의 문서 순서를 바꾸지 않는다)
+router.include_router(check_router)

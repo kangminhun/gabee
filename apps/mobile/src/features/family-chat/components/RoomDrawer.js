@@ -4,9 +4,12 @@ import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, Vie
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import IconButton from "@/shared/components/IconButton";
+import { memoryUiVisible } from "@/shared/memoryFlag";
 import { colors, font, spacing } from "@/theme";
 
+import { MUTE_FAILED_NOTICE } from "../listUtils";
 import { buildDrawerSections, canNavigateFromDrawer, drawerMembers, drawerTitle, resolveRowAction } from "../mediaUtils";
+import usePhotoCheckCount from "../usePhotoCheckCount";
 import DrawerRow from "./DrawerRow";
 import MemberStrip from "./MemberStrip";
 
@@ -18,11 +21,11 @@ const NATIVE = Platform.OS !== "web";
 
 /**
  * 채팅방 서랍(오른쪽에서 열린다). 방 이름, 구성원 줄, "채팅 관리"·"채팅방 설정" 행들.
- * 동작하는 행: 사진 · 동영상(모음 화면), 구성원 초대 · 관리(가족 전체방만, /family), 대화 내용 검색(onOpenSearch 가 있을 때), 고정 메시지(onOpenPins 가 있을 때: 서랍을 닫고 채팅방 위 고정 바를 펼친다), 가족 일정 · 할 일(onOpenLinks 가 있을 때: 서랍을 닫고 연결 목록 시트를 연다). 나머지는 "준비 중" 안내만 한다.
+ * 동작하는 행: 사진 · 동영상(모음 화면), 확인이 필요한 사진(가족 전체방에서 내가 올린 사진 중 확인이 필요한 것이 1장 이상일 때만), 가족 할 일(/family-together: 일정 탭의 할 일·함께하기 내역), 게시판(서랍을 닫고 지난 공지까지 모아 보는 게시판 화면으로 이동), 이 방 알림(켜기/끄기 스위치, onToggleMute). 채팅방 나가기는 안내만 한다. 구성원은 맨 위 "가족 구성원 N명"을 눌러 펼쳐 본다.
  * 덮개를 누르거나 X, 안드로이드 뒤로가기로 닫는다.
- * @param {{ visible: boolean, onClose: () => void, room?: { name?: string, members?: object[] } | null, roomId?: string | null, peerId?: string | null, myId?: string | null, onOpenSearch?: () => void, onOpenPins?: () => void, onOpenLinks?: () => void, onClosed?: () => void }} props roomId 가 없으면 가족 전체방, 있으면 1:1
+ * @param {{ visible: boolean, onClose: () => void, room?: { name?: string, members?: object[] } | null, roomId?: string | null, peerId?: string | null, myId?: string | null, muted?: boolean | null, onToggleMute?: (muted: boolean) => Promise<boolean | null> }} props roomId 가 없으면 가족 전체방, 있으면 1:1. muted 는 이 방의 알림 끔 여부(모르면 null이라 스위치가 비활성), onToggleMute 는 저장에 성공하면 true, 실패하면 false(안내를 보인다), 무시한 누름이면 null 을 돌려준다
  */
-export default function RoomDrawer({ visible, onClose, room, roomId, peerId, myId, onOpenSearch, onOpenPins, onOpenLinks, onClosed }) {
+export default function RoomDrawer({ visible, onClose, room, roomId, peerId, myId, muted = null, onToggleMute }) {
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
   const width = Math.min(MAX_WIDTH, Math.round(windowWidth * 0.85));
@@ -31,8 +34,6 @@ export default function RoomDrawer({ visible, onClose, room, roomId, peerId, myI
   const [notice, setNotice] = useState("");
   const locked = useRef(false); // 이동 행을 한 번 누르면 닫히는 동안 다시 눌러도 이동하지 않는다
   const direct = roomId != null;
-  const closedRef = useRef(onClosed); // 닫힘 애니메이션이 끝날 때 최신 콜백을 부른다(효과가 낡은 값을 쥐지 않게)
-  closedRef.current = onClosed;
 
   useEffect(() => {
     if (visible) {
@@ -43,10 +44,7 @@ export default function RoomDrawer({ visible, onClose, room, roomId, peerId, myI
     }
     setNotice("");
     Animated.timing(slide, { toValue: 0, duration: DURATION, useNativeDriver: NATIVE }).start(({ finished }) => {
-      if (finished) {
-        setMounted(false);
-        closedRef.current?.();
-      }
+      if (finished) setMounted(false);
     });
     return undefined;
   }, [visible, slide]);
@@ -59,7 +57,8 @@ export default function RoomDrawer({ visible, onClose, room, roomId, peerId, myI
 
   const title = drawerTitle({ direct, room, peerId });
   const strip = drawerMembers({ direct, room, peerId, myId });
-  const sections = buildDrawerSections({ direct, searchReady: typeof onOpenSearch === "function", pinsReady: typeof onOpenPins === "function", linksReady: typeof onOpenLinks === "function" });
+  const reviewCount = usePhotoCheckCount({ enabled: visible && !direct }); // 가족 전체방에서 서랍을 열 때만 묻는다(1:1 방에는 없다)
+  const sections = buildDrawerSections({ direct, pinsReady: true, muted, reviewCount, memoryUi: memoryUiVisible() });
 
   /**
    * 행을 눌렀을 때: 이동 행은 한 번만(닫히는 중이면 무시), 나머지는 안내 문구.
@@ -68,6 +67,13 @@ export default function RoomDrawer({ visible, onClose, room, roomId, peerId, myI
   const press = (row) => {
     if (!visible) return;
     const action = resolveRowAction(row);
+    if (action.type === "none") return;
+    if (action.type === "mute") {
+      Promise.resolve(onToggleMute?.(action.muted)).then((ok) => {
+        if (ok === false) setNotice(MUTE_FAILED_NOTICE);
+      });
+      return;
+    }
     if (action.type === "notice") {
       setNotice(action.text);
       return;
@@ -76,10 +82,11 @@ export default function RoomDrawer({ visible, onClose, room, roomId, peerId, myI
     locked.current = true;
     onClose();
     if (action.type === "media") router.push({ pathname: "/chat-media", params: { ...(roomId ? { roomId } : {}), ...(peerId ? { peer: peerId } : {}) } });
-    else if (action.type === "invite") router.push("/family");
-    else if (action.type === "pins") onOpenPins();
-    else if (action.type === "links") onOpenLinks();
-    else onOpenSearch();
+    else if (action.type === "photochecks") router.push("/chat-photo-review");
+    else if (action.type === "timeline") router.push("/family-timeline");
+  else if (action.type === "memories") router.push("/family-memories");
+    else if (action.type === "familytodos") router.push("/family-together");
+    else if (action.type === "pins") router.push({ pathname: "/chat-board", params: { ...(roomId ? { roomId } : {}), ...(peerId ? { peer: peerId } : {}) } });
   };
 
   return (

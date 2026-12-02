@@ -47,6 +47,31 @@ _slot_held_groups: ContextVar[frozenset[str]] = ContextVar(
 _tally: ContextVar[dict | None] = ContextVar("ai_nested_tally", default=None)
 
 
+# 바깥 질문(메인 채팅) 안에서 부른 탭 에이전트의 feature. 바깥 기록을 저장할 때 status="nested" 줄로 함께 남긴다
+_nested_features: ContextVar[list[str] | None] = ContextVar("ai_nested_features", default=None)
+
+
+def note_nested(feature: str) -> None:
+    """바깥 질문 안에서 탭 에이전트를 불렀다고 표시한다(어느 에이전트를 썼는지 보기 위함). 관문(run) 밖이면 아무것도 하지 않는다.
+    호출 수·토큰은 바깥 줄에 이미 합쳐지므로 nested 줄은 0 으로 남는다 — 한도·쿨다운은 api_calls > 0 만 세서 영향이 없다."""
+    features = _nested_features.get()
+    if features is not None:
+        features.append(feature)
+
+
+def _log_nested(db: Session, outer: AiUsageLog, features: list[str]) -> None:
+    for feature in features:
+        db.add(
+            AiUsageLog(
+                group_id=outer.group_id,
+                user_id=outer.user_id,
+                feature=feature,
+                api_calls=0,
+                status="nested",
+            )
+        )
+
+
 @contextmanager
 def tally_scope(used: dict) -> Iterator[None]:
     """이 안에서 `count_nested` 로 센 호출은 `used`(calls·in·out·model)에 더해져 바깥 질문의 사용 기록·한도로 간다."""
@@ -80,15 +105,33 @@ def is_enabled(db: Session, group_id: str) -> bool:
     return bool(row and row.enabled)
 
 
+_on_disabled: list[Callable[[Session, str], None]] = []
+
+
+def on_disabled(callback: Callable[[Session, str], None]) -> None:
+    """동의를 끌 때 그 가족의 AI 결과를 지우는 기능별 정리를 등록한다(콜백은 `(db, group_id)`, 같은 트랜잭션에서 불리고 커밋은 하지 않는다).
+    이 모듈이 기능 폴더를 import 하지 않게 하는 등록식이다. 같은 함수를 두 번 등록해도 한 번만 부른다."""
+    if callback not in _on_disabled:
+        _on_disabled.append(callback)
+
+
 def set_enabled(db: Session, group_id: str, user_id: str, enabled: bool) -> None:
     for _ in range(2):
         row = db.get(AiGroupSetting, group_id)
         if row is None:
             row = AiGroupSetting(group_id=group_id)
             db.add(row)
-        row.enabled, row.enabled_by, row.updated_at = enabled, user_id, datetime.now(UTC)
+        if row.updated_at is None or bool(row.enabled) != enabled:
+            # 값이 실제로 바뀔 때만 시각을 옮긴다: 이 시각은 채팅 문서를 외부 AI 에 다시 보이는 기준(동의가 켜진 때)이라
+            # 같은 값을 다시 저장할 때마다 옮기면 동의 아래 등록한 채팅 문서가 모두 숨겨진다
+            row.updated_at = datetime.now(UTC)
+        row.enabled, row.enabled_by = enabled, user_id
         if not enabled:  # 동의를 끄면 이 가족의 분석 결과(대화에서 나온 요약·후보)도 바로 지운다
             db.execute(delete(AiResultCache).where(AiResultCache.group_id == group_id))
+            for callback in list(
+                _on_disabled
+            ):  # 기능별 AI 결과(예: 탐정단 추천의 사진 내용 질문)도 같은 트랜잭션에서
+                callback(db, group_id)
         try:
             db.commit()
             return
@@ -167,6 +210,17 @@ def usage_today(db: Session, user_id: str, group_id: str) -> tuple[int, int]:
     )
 
 
+def calls_left(db: Session, user_id: str, group_id: str, feature: str) -> int:
+    """feature 가 속한 묶음에서 오늘 더 부를 수 있는 횟수(내 한도와 우리 가족 한도 중 작은 쪽, 0 이상). 쿨다운은 보지 않는다."""
+    limits, features = _bucket_of(feature)
+    since = day_start(datetime.now(UTC))
+    max_user = limits.per_user_per_day if limits else settings.ai_max_calls_per_user_per_day
+    max_group = limits.per_group_per_day if limits else settings.ai_max_calls_per_group_per_day
+    user_calls = _calls_since(db, since, user_id=user_id, group_id=None, features=features)
+    group_calls = _calls_since(db, since, user_id=None, group_id=group_id, features=features)
+    return max(0, min(max_user - user_calls, max_group - group_calls))
+
+
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
@@ -236,10 +290,18 @@ def _find_cache(db: Session, group_id: str, feature: str, key: str, now: datetim
 
 
 def _store_cache(
-    db: Session, group_id: str, feature: str, key: str, result: dict, now: datetime
+    db: Session,
+    group_id: str,
+    feature: str,
+    key: str,
+    result: dict,
+    now: datetime,
+    until: datetime | None = None,
 ) -> None:
     ttl = settings.ai_result_cache_ttl_seconds
-    if ttl <= 0:
+    if until is None and ttl <= 0:
+        return
+    if until is not None and until <= now:
         return
     db.execute(  # 같은 키와, 이미 만료된 이 가족의 결과를 함께 지운다(만료된 요약·후보가 남아 쌓이지 않게)
         delete(AiResultCache).where(
@@ -258,7 +320,7 @@ def _store_cache(
             cache_key=key,
             result=json.dumps(result, ensure_ascii=False),
             created_at=now,
-            expires_at=now + timedelta(seconds=ttl),
+            expires_at=until if until is not None else now + timedelta(seconds=ttl),
         )
     )
     try:
@@ -342,6 +404,34 @@ def _log_cached(db: Session, user_id: str, group_id: str, feature: str, now: dat
         )
 
 
+def _log_limited(
+    db: Session, user_id: str, group_id: str, feature: str, code: str, now: datetime
+) -> None:
+    """하루 한도에 걸려 거절한 요청도 기록한다(관리자가 한도에 걸린 사람을 보기 위함, 호출 수 0 이라 한도에는 안 센다).
+    같은 사용자가 계속 눌러도 짧은 시간 안에는 한 줄만 남긴다."""
+    recent = db.scalar(
+        select(AiUsageLog.id)
+        .where(
+            AiUsageLog.user_id == user_id,
+            AiUsageLog.feature == feature,
+            AiUsageLog.status == "rejected",
+            AiUsageLog.error_code == code,
+            AiUsageLog.created_at > now - timedelta(seconds=CACHED_LOG_DEDUPE_SECONDS),
+        )
+        .limit(1)
+    )
+    if recent is None:
+        _log(
+            db,
+            group_id=group_id,
+            user_id=user_id,
+            feature=feature,
+            api_calls=0,
+            status="rejected",
+            error_code=code,
+        )
+
+
 def run(
     db: Session,
     *,
@@ -350,10 +440,12 @@ def run(
     feature: str,
     cache_key: str | None,
     call: Callable[[], tuple[dict, llm.JsonResult]],
+    cache_until: datetime | None = None,
 ) -> Outcome:
     """AI 기능 하나를 가드 아래에서 실행한다. call() 은 (검증이 끝난 결과, LLM 응답)을 돌려주고, 실패하면 llm.LLMUnavailable 이나 ValueError.
     cache_key 는 같은 요청이면 같아야 하고, 분석 범위가 바뀌면(새 메시지 등) 달라져야 한다(그래야 캐시가 갱신된다).
     cache_key=None 이면 결과를 캐시에 읽지도 쓰지도 않는다(대화처럼 같은 요청이 없고 원문을 남기면 안 되는 기능).
+    cache_until 을 주면 결과 캐시가 그 시각까지 남는다(주지 않으면 설정의 기본 시간 `ai_result_cache_ttl_seconds`). 하루 한 번만 만드는 기능이 당일 자정까지 쓰는 값이다.
     call() 이 돌려준 응답에 `calls`(실제 Anthropic 호출 수, 1 이상)가 있으면 그 수를 사용 기록·한도에 센다(도구 루프처럼 한 요청이 여러 번 부르는 경우)."""
     if not is_enabled(db, group_id):
         raise ApiError(
@@ -371,7 +463,11 @@ def run(
     _check_cooldown(
         db, user_id, now, feature
     )  # 빠른 거절(경합이 있어도 아래에서 칸을 잡은 뒤 다시 확인한다)
-    _check_daily_limits(db, user_id, group_id, feature)
+    try:
+        _check_daily_limits(db, user_id, group_id, feature)
+    except ApiError as exc:
+        _log_limited(db, user_id, group_id, feature, exc.code, now)
+        raise
     nested = (
         group_id in _slot_held_groups.get()
     )  # 바깥 요청이 이 가족의 칸을 쥐고 있다 — 한도·쿨다운은 그대로 센다
@@ -393,11 +489,13 @@ def run(
         try:  # 기록(예약)을 남긴 뒤 한도·쿨다운을 다시 센다: 확인과 기록 사이에 끼어든 요청이 한도를 넘기지 못하게
             _check_cooldown(db, user_id, now, feature, exclude_id=log.id)
             _check_daily_limits(db, user_id, group_id, feature, reserved=1)
-        except ApiError:
+        except ApiError as exc:
             db.rollback()
-            log.api_calls, log.status = 0, "rejected"
+            log.api_calls, log.status, log.error_code = 0, "rejected", exc.code
             db.commit()
             raise
+        nested_features: list[str] = []
+        nested_token = _nested_features.set(nested_features)
         try:
             result, response = call()
         except (llm.LLMUnavailable, ValueError) as exc:
@@ -405,16 +503,28 @@ def run(
             log.status = "error"
             log.api_calls = max(1, int(getattr(exc, "calls", 1)))  # 실패 전까지 부른 횟수
             log.error_code = "invalid_output" if isinstance(exc, ValueError) else "llm_failed"
+            _log_nested(db, log, nested_features)
             db.commit()
             raise ApiError(
                 503, "llm_failed", "AI 요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요"
             ) from None
+        except ApiError as exc:
+            # 호출 도중 난 공통 오류(예: 개인정보 보호 503). 예약해 둔 기록을 열어 둔 채(pending) 두지 않고 닫는다.
+            # 호출 수는 오류가 알려 준 만큼만 센다(외부 모델을 부르기 전에 끝났으면 0)
+            db.rollback()
+            log.status, log.error_code = "error", exc.code
+            log.api_calls = max(0, int(getattr(exc, "calls", 0)))
+            db.commit()
+            raise
+        finally:
+            _nested_features.reset(nested_token)
         calls = max(1, int(getattr(response, "calls", 1)))
         log.status, log.model, log.api_calls = "ok", response.model, calls
         log.input_tokens, log.output_tokens = response.input_tokens, response.output_tokens
+        _log_nested(db, log, nested_features)
         db.commit()
         if cache_key is not None:
-            _store_cache(db, group_id, feature, cache_key, result, now)
+            _store_cache(db, group_id, feature, cache_key, result, now, cache_until)
         return Outcome(
             result, False, calls, response.input_tokens, response.output_tokens, response.model
         )
