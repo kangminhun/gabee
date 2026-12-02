@@ -15,7 +15,16 @@ class Settings(BaseSettings):
     # 로컬 개발은 SQLite, docker compose 에서는 PostgreSQL 주소로 바꾼다 (.env.example 참고)
     database_url: str = "sqlite:///./data/gabee.db"
     data_dir: str = "./data"
-    cors_origins: str = "*"
+    # 브라우저에서 이 API 를 부를 수 있는 출처(쉼표로 구분). 기본은 로컬 Expo 웹 개발 주소만 — 운영에서는 실제 쓰는 출처만 적는다
+    # (예: https://ops.gabee.cloud). "*" 는 모든 출처 허용이라 운영에 쓰지 않는다. 모바일 앱(네이티브)은 CORS 와 무관하다.
+    cors_origins: str = (
+        "http://localhost:8081,http://127.0.0.1:8081,http://localhost:19006,"
+        "http://localhost:5601,http://127.0.0.1:5601"  # Expo 웹, 운영 관리 화면(apps/ops-admin) 로컬 주소
+    )
+    # 프록시(Cloud Run·Caddy 등) 뒤에서 실제 클라이언트 IP 를 읽는 방법(app/shared/client_ip.py). 0(기본)이면 소켓 주소를 그대로 쓴다 —
+    # 프록시 뒤에서는 모든 요청이 같은 IP 로 보여 IP별 제한이 서버 전체 제한처럼 동작한다. N 이면 X-Forwarded-For 의 오른쪽에서 N번째 값을 쓴다
+    # (서버 앞에 있는 신뢰할 수 있는 프록시 수. 클라이언트가 헤더 앞쪽에 넣은 값은 믿지 않는다). 값은 배포 구성에서 실제 헤더를 보고 정한다.
+    forwarded_ip_hops: int = Field(default=0, ge=0, le=5)
     support_email: str = ""  # 공개 안내 페이지(/privacy·/terms 등)에 보이는 문의 이메일. 비우면 이메일 줄은 보이지 않는다
     anthropic_api_key: str = ""
     # Anthropic 모델은 환경변수 ANTHROPIC_MODEL 로 고른다(예전 이름 LLM_MODEL 도 읽는다). 비우면 기본값.
@@ -104,6 +113,14 @@ class Settings(BaseSettings):
     # 레거시 X-Gyeot-Token(익명 계정) 인증. 현재 모바일 앱이 쓰므로 기본은 켬 — 앱 전환이 끝나면 false 로 끈다.
     # 이 값과 상관없이 정식 회원(아이디/비밀번호 가입 계정)은 레거시 토큰으로 인증할 수 없다.
     allow_legacy_token_auth: bool = True
+    # 익명 가입(POST /family-group/users). 앱은 더 이상 이 경로로 가입하지 않는다 — 운영에서는 false 로 꺼 둔다(403 anonymous_signup_disabled).
+    # 기본을 켜 둔 이유는 로컬 개발·시험 코드가 이 경로로 계정을 만들기 때문이다.
+    allow_anonymous_signup: bool = True
+    # 가입 요청 제한(익명 가입 + 아이디 가입 합산, 프로세스 메모리 — login 제한과 같은 한계): IP 하나가 한 시간에 낼 수 있는 가입 요청 수. 0 이면 끔.
+    # 소셜 로그인으로 처음 들어오는 가입은 세지 않는다(제공자의 유효한 토큰이 필요하다)
+    # 주의: 프록시 뒤인데 FORWARDED_IP_HOPS 를 설정하지 않으면 모든 가입이 한 주소로 세어져, 누군가 이 횟수만큼 요청하면
+    # 다른 사람의 가입도 한 시간 막힌다. 운영 배포에서는 FORWARDED_IP_HOPS 를 반드시 함께 정한다
+    signup_max_per_ip_per_hour: int = 30
     # 로그인 실패 제한(프로세스 메모리, 재시작하면 초기화): 아이디별/IP별 실패 횟수와 집계 시간
     login_max_failures_per_id: int = 5
     login_max_failures_per_ip: int = (
@@ -188,6 +205,9 @@ class Settings(BaseSettings):
     ai_auto_analysis_min_interval_seconds: int = 3600
     ai_max_calls_per_user_per_day: int = 10  # 사용자별 하루 AI 호출 수(캐시 적중은 세지 않는다)
     ai_max_calls_per_group_per_day: int = 30  # 가족 그룹별 하루 AI 호출 수
+    # 서버 전체 하루 AI 호출 수 상한(모든 가족·모든 기능 합산, ai_guard 관문을 거치는 호출). 계정·가족을 계속 새로 만들어
+    # 사용자별·가족별 한도를 피해 가도 여기서 멈춘다. 0 이면 끔. 넘으면 429 ai_daily_limit_global
+    ai_max_calls_global_per_day: int = Field(default=5000, ge=0)
     ai_request_cooldown_seconds: int = 30  # 같은 사용자의 AI 호출 사이 최소 간격
     ai_result_cache_ttl_seconds: int = (
         600  # 같은 요청의 결과를 다시 쓰는 시간(가족 그룹별로 따로 보관)

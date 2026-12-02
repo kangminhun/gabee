@@ -445,6 +445,40 @@ def test_user_daily_limit_is_per_user(client, ready, fake, monkeypatch):
     assert len(fake.calls) == 3
 
 
+def test_global_daily_limit_stops_everyone(client, ready, fake, monkeypatch):
+    """서버 전체 상한: 사용자·가족 한도가 남아 있어도 오늘 전체 호출 수가 차면 누구든 429(호출 없음). 0 이면 끔."""
+    a, b, _ = ready
+    monkeypatch.setattr(settings, "ai_max_calls_global_per_day", 1)
+    assert analyze(client, a).status_code == 200
+    say(client, b, "하나 더")
+    r = analyze(client, b)
+    assert r.status_code == 429 and r.json()["code"] == "ai_daily_limit_global"
+    assert len(fake.calls) == 1
+    monkeypatch.setattr(settings, "ai_max_calls_global_per_day", 0)
+    assert analyze(client, b).status_code == 200
+    assert len(fake.calls) == 2
+
+
+def test_global_daily_limit_counts_every_feature_bucket(client, ready, fake, monkeypatch):
+    """따로 세는 묶음(메인 채팅 등)의 호출도 서버 전체 합계에 들어간다 — 다른 가족이 다른 기능으로 쓴 호출만으로도 찬다."""
+    a, _, _ = ready
+    monkeypatch.setattr(settings, "ai_max_calls_global_per_day", 3)
+    with SessionLocal() as db:
+        db.add(
+            AiUsageLog(
+                group_id="other-family",
+                user_id="other-user",
+                feature="assistant_chat",
+                api_calls=3,
+                status="ok",
+            )
+        )
+        db.commit()
+    r = analyze(client, a)
+    assert r.status_code == 429 and r.json()["code"] == "ai_daily_limit_global"
+    assert len(fake.calls) == 0
+
+
 def test_cache_hit_not_counted_toward_limit(client, ready, fake, monkeypatch):
     a, _, _ = ready
     monkeypatch.setattr(settings, "ai_max_calls_per_user_per_day", 1)

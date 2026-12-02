@@ -20,7 +20,9 @@ def list_media(
     room_id: str | None = Query(None, max_length=32, description="대화방 id. 없으면 가족 전체방"),
     kind: Literal["image", "file", "video", "all"] = Query("all"),
     limit: int = Query(40, ge=1, le=100),
-    before_id: int | None = Query(None, ge=1, description="이 메시지 id 보다 오래된 것(다음 쪽)"),
+    before_id: int | None = Query(
+        None, ge=1, le=2**31 - 1, description="이 메시지 id 보다 오래된 것(다음 쪽)"
+    ),
     user: User = Depends(current_user),
     group_id: str = Depends(current_group_id),
     db: Session = Depends(get_db),

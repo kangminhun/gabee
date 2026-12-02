@@ -12,7 +12,7 @@ TargetTag = Literal["parents", "children", "all", "custom"]  # custom: 직접 �
 
 class ExpenseCreate(BaseModel):
     title: str = Field(min_length=1, max_length=120)
-    amount: int = Field(gt=0)
+    amount: int = Field(gt=0, le=2**31 - 1)  # DB 컬럼이 32비트 정수
     date: _date
     category: str = "기타"
     split_among: list[str] | None = None  # 비우면 가족 전원
@@ -22,7 +22,7 @@ class ExpenseUpdate(BaseModel):
     """지출에서 바꿀 값만 보낸다(에이전트의 수정 제안과 앱의 지출 수정 PATCH 가 같이 쓴다). 나눌 사람·낸 사람은 바꾸지 않는다."""
 
     title: str | None = Field(default=None, min_length=1, max_length=120)
-    amount: int | None = Field(default=None, gt=0)
+    amount: int | None = Field(default=None, gt=0, le=2**31 - 1)
     date: _date | None = None
     category: str | None = Field(default=None, min_length=1, max_length=16)
 
@@ -133,7 +133,7 @@ class PaymentCreate(BaseModel):
     month: str
     from_user_id: str
     to_user_id: str
-    amount: int = Field(gt=0)
+    amount: int = Field(gt=0, le=2**31 - 1)
 
 
 class SubscriptionOut(BaseModel):

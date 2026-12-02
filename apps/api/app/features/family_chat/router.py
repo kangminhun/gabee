@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Response
 from sqlalchemy.orm import Session
 
 from app.features.family_group.models import User
@@ -103,12 +104,15 @@ def open_direct_room(
 
 @router.get("/messages", response_model=list[MessageOut])
 def list_messages(
-    after_id: int = Query(0, ge=0),
+    after_id: int = Query(0, ge=0, le=2**31 - 1),
     limit: int | None = Query(None, ge=1, le=200, description="기본 100, around_id 일 때 50"),
     latest: bool = Query(False),
-    before_id: int | None = Query(None, ge=1),
+    before_id: int | None = Query(None, ge=1, le=2**31 - 1),
     around_id: int | None = Query(
-        None, ge=1, description="가운데 1개 + 앞뒤 각 limit//2 개(검색 결과로 점프할 때)"
+        None,
+        ge=1,
+        le=2**31 - 1,
+        description="가운데 1개 + 앞뒤 각 limit//2 개(검색 결과로 점프할 때)",
     ),
     room_id: str | None = ROOM_ID,
     user: User = Depends(current_user),
@@ -146,7 +150,7 @@ def deleted_messages(
 
 @router.put("/messages/{message_id}/reaction", response_model=MessageOut)
 def react_to_message(
-    message_id: int,
+    message_id: Annotated[int, Path(le=2**31 - 1)],  # DB 컬럼이 32비트 정수
     body: ReactionIn,
     room_id: str | None = ROOM_ID,
     user: User = Depends(current_user),
@@ -159,7 +163,7 @@ def react_to_message(
 
 @router.delete("/messages/{message_id}/reaction", response_model=MessageOut)
 def remove_reaction(
-    message_id: int,
+    message_id: Annotated[int, Path(le=2**31 - 1)],  # DB 컬럼이 32비트 정수
     room_id: str | None = ROOM_ID,
     user: User = Depends(current_user),
     group_id: str = Depends(current_group_id),
@@ -171,7 +175,7 @@ def remove_reaction(
 
 @router.delete("/messages/{message_id}", response_model=MessageOut)
 def delete_message(
-    message_id: int,
+    message_id: Annotated[int, Path(le=2**31 - 1)],  # DB 컬럼이 32비트 정수
     room_id: str | None = ROOM_ID,
     user: User = Depends(current_user),
     group_id: str = Depends(current_group_id),

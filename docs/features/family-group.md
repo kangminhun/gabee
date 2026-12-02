@@ -6,6 +6,7 @@
 
 ## 구현된 것
 
+- **가입 남용 방어(2026-12-02)**: `POST /family-group/users`·`POST /family-group/auth/signup` 에 IP별 시간당 가입 요청 제한(`SIGNUP_MAX_PER_IP_PER_HOUR`, 기본 30, 익명·아이디 합산, 실패 요청도 셈, 소셜 로그인 가입과 아이디 중복 확인은 세지 않음, 넘으면 429 `too_many_requests` + `Retry-After`, 프로세스 메모리). `ALLOW_ANONYMOUS_SIGNUP=false` 면 익명 가입은 403 `anonymous_signup_disabled`(앱은 익명 가입을 쓰지 않으므로 운영에서는 끈다). 프록시 뒤에서는 `FORWARDED_IP_HOPS` 로 실제 클라이언트 IP 를 읽는다(`app/shared/client_ip.py`, 기본 0 = 소켓 주소. 로그인·재설정의 IP 제한은 아직 소켓 주소를 쓴다). 시험: `family_group/tests/test_signup_limits.py`.
 - **PR 4-A — DB 스키마 확장** (Alembic 리비전 `b6931fc30c66`, `355a1a748ec5` 위)
   - `users`에 `login_id`/`email`/`email_verified_at`/`password_hash` 추가(전부 nullable, 익명 계정은 NULL 유지).
   - `group_members`에 `role`(owner/admin/member, 그룹당 owner 최대 1명을 부분 유니크 인덱스로 강제)/`family_relation`/`family_relation_detail`/`display_name` 추가. 기존 행은 `groups.owner_id` 기준으로 `role` 백필.

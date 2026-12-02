@@ -89,8 +89,28 @@ def _unusable_legacy_token() -> str:
     return "nologin:" + secrets.token_urlsafe(32)
 
 
-def signup_account(db: Session, body: AccountSignupIn) -> AccountSignupOut:
+signup_limiter = FailureLimiter()  # 가입 요청 횟수(프로세스 메모리, login_limiter 와 같은 한계)
+
+
+def _check_signup_rate(ip: str | None) -> None:
+    """IP 하나가 한 시간에 낼 수 있는 가입 요청 수(익명·아이디 가입 합산). 성공·실패를 가리지 않고 요청마다 센다.
+    ip 가 None 이면(라우터를 거치지 않은 내부 호출) 세지 않는다."""
+    limit = settings.signup_max_per_ip_per_hour
+    if ip is None or limit <= 0:
+        return
+    wait = signup_limiter.hit(f"signup-ip:{ip}", limit, 3600)
+    if wait:
+        raise ApiError(
+            429,
+            "too_many_requests",
+            "요청이 너무 많아요. 잠시 후 다시 시도해 주세요",
+            headers={"Retry-After": str(wait)},
+        )
+
+
+def signup_account(db: Session, body: AccountSignupIn, ip: str | None = None) -> AccountSignupOut:
     """아이디/비밀번호/이메일 회원가입. 로그인(토큰 발급)은 하지 않는다 — 다음 단계(로그인 API)에서 한다."""
+    _check_signup_rate(ip)
     login_id = credentials.normalize_login_id(body.login_id)
     # 이메일은 선택: 비어 있거나 공백뿐이면 없는 것으로 본다(적었다면 형식·중복은 그대로 검사한다)
     email = credentials.normalize_email(body.email) if body.email and body.email.strip() else None
@@ -133,7 +153,12 @@ def login_id_available(db: Session, raw: str) -> LoginIdAvailableOut:
     return LoginIdAvailableOut(login_id=login_id, available=not repo.login_id_exists(db, login_id))
 
 
-def signup(db: Session, body: UserCreate) -> SignupOut:
+def signup(db: Session, body: UserCreate, ip: str | None = None) -> SignupOut:
+    if not settings.allow_anonymous_signup:
+        raise ApiError(
+            403, "anonymous_signup_disabled", "이 서버는 아이디나 소셜 계정으로 가입해야 해요"
+        )
+    _check_signup_rate(ip)
     user = repo.add_user(
         db, User(id=_uid(), name=body.name.strip(), role=body.role, token=secrets.token_urlsafe(24))
     )

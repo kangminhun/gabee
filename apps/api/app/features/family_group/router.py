@@ -2,6 +2,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from sqlalchemy.orm import Session
 
 from app.shared.auth import bearer_user, current_user
+from app.shared.client_ip import client_ip
 from app.shared.db import get_db
 
 from . import service
@@ -43,15 +44,17 @@ router.include_router(photo_router)  # 프로필 사진(PR B)
 
 
 @router.post("/users", response_model=SignupOut, status_code=201)
-def signup(body: UserCreate, db: Session = Depends(get_db)) -> SignupOut:
-    """이름·역할로 가입하고 토큰을 받는다(토큰 없이 부를 수 있는 유일한 경로)."""
-    return service.signup(db, body)
+def signup(body: UserCreate, request: Request, db: Session = Depends(get_db)) -> SignupOut:
+    """이름·역할로 가입하고 토큰을 받는다(토큰 없이 부를 수 있다). ALLOW_ANONYMOUS_SIGNUP=false 면 403, IP별 가입 제한이 있다."""
+    return service.signup(db, body, client_ip(request))
 
 
 @router.post("/auth/signup", response_model=AccountSignupOut, status_code=201)
-def signup_account(body: AccountSignupIn, db: Session = Depends(get_db)) -> AccountSignupOut:
-    """아이디·비밀번호·이메일로 회원가입한다(토큰 없이 부를 수 있다). 로그인은 별도 단계."""
-    return service.signup_account(db, body)
+def signup_account(
+    body: AccountSignupIn, request: Request, db: Session = Depends(get_db)
+) -> AccountSignupOut:
+    """아이디·비밀번호·이메일로 회원가입한다(토큰 없이 부를 수 있다, IP별 가입 제한). 로그인은 별도 단계."""
+    return service.signup_account(db, body, client_ip(request))
 
 
 @router.get("/auth/login-id-available", response_model=LoginIdAvailableOut)

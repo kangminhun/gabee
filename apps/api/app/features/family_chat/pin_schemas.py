@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 class PinCreate(BaseModel):
     room_id: str | None = Field(None, max_length=32, description="대화방 id. 없으면 가족 전체방")
-    message_id: int = Field(..., ge=1)
+    message_id: int = Field(..., ge=1, le=2**31 - 1)
 
 
 class PinItem(BaseModel):

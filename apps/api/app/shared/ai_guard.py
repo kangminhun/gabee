@@ -262,6 +262,22 @@ def _check_daily_limits(
     user_calls, group_calls = user_calls - reserved, group_calls - reserved
     max_user = limits.per_user_per_day if limits else settings.ai_max_calls_per_user_per_day
     max_group = limits.per_group_per_day if limits else settings.ai_max_calls_per_group_per_day
+    max_global = settings.ai_max_calls_global_per_day
+    if max_global > 0:
+        # 서버 전체 상한: 묶음(feature)과 상관없이 오늘 이 관문을 거친 모든 호출을 더한다(_calls_since 는 features=None 이면
+        # 기본 묶음만 세므로 쓰지 않는다). 내 예약 기록(reserved)은 어느 묶음이든 이 합계에 들어 있다
+        total = db.scalar(
+            select(func.coalesce(func.sum(AiUsageLog.api_calls), 0)).where(
+                AiUsageLog.created_at >= since, AiUsageLog.api_calls > 0
+            )
+        )
+        global_calls = int(total or 0) - reserved
+        if global_calls >= max_global:
+            raise ApiError(
+                429,
+                "ai_daily_limit_global",
+                "오늘은 AI 요청이 많아 잠시 쉬고 있어요. 내일 다시 이용해 주세요",
+            )
     if user_calls >= max_user:
         raise ApiError(
             429,

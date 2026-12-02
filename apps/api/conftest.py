@@ -24,6 +24,8 @@ os.environ["TYPESAFE_API_KEY"] = ""
 os.environ["INGEST_REMINDERS"] = (
     "false"  # 챙길 일 뽑기도 기본은 끈다(켠 경로의 시험은 각자 settings 를 바꾼다)
 )
+# 시험은 한 주소(testclient)에서 계정을 수십 개씩 만든다. IP별 가입 제한은 끄고, 제한 자체의 시험만 settings 를 바꿔 켠다.
+os.environ["SIGNUP_MAX_PER_IP_PER_HOUR"] = "0"
 os.environ["INGEST_RETRY_WAIT_SECONDS"] = (
     "0"  # 자동 재시도(실패 파일)가 시험을 기다리게 하지 않는다
 )
@@ -82,14 +84,16 @@ def approval_required_module():
 
 @pytest.fixture(autouse=True)
 def _reset_login_limiter():
-    from app.features.family_group.service import login_limiter, mail_limiter
+    from app.features.family_group.service import login_limiter, mail_limiter, signup_limiter
     from app.shared import mailer
 
     login_limiter.reset()
     mail_limiter.reset()
+    signup_limiter.reset()
     yield
     login_limiter.reset()
     mail_limiter.reset()
+    signup_limiter.reset()
     mailer.set_mailer(None)
 
 

@@ -46,6 +46,15 @@ class FailureLimiter:
                 for stale in [k for k, e in self._failures.items() if not e or e[-1] <= cutoff]:
                     del self._failures[stale]
 
+    def hit(self, key: str, limit: int, window: float) -> int:
+        """확인과 기록을 한 번에(동시 요청이 함께 통과하지 못하게). 한도 안이면 기록하고 0, 걸렸으면 기록 없이 남은 초."""
+        with self._lock:
+            events = self._prune(key, window)
+            if len(events) >= limit:
+                return max(1, int(events[len(events) - limit] + window - self._clock()) + 1)
+            self._failures[key].append(self._clock())
+            return 0
+
     def clear(self, key: str) -> None:
         with self._lock:
             self._failures.pop(key, None)

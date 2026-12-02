@@ -1,6 +1,8 @@
+import re
 from collections.abc import Callable
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -59,6 +61,22 @@ def _notify(
         pass
 
 
+_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,59}")
+
+
+def _validation_message(e: RequestValidationError) -> str:
+    """어느 항목이 틀렸는지만 알려 준다(항목 이름은 API 명세에 공개된 값이다). 보낸 값은 담지 않는다."""
+    fields: list[str] = []
+    for err in e.errors():
+        loc = [str(p) for p in err.get("loc", ()) if p not in ("body", "query", "path", "header")]
+        name = ".".join(loc)
+        if _FIELD_NAME.fullmatch(name) and name not in fields:
+            fields.append(name)
+    if not fields:
+        return "입력값을 확인해 주세요"
+    return "입력값을 확인해 주세요: " + ", ".join(fields[:5])
+
+
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def _api_error(request: Request, e: ApiError) -> JSONResponse:
@@ -67,6 +85,14 @@ def register_error_handlers(app: FastAPI) -> None:
             {"code": e.code, "message": e.message},
             status_code=e.status,
             headers=e.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request: Request, e: RequestValidationError) -> JSONResponse:
+        # 검증 오류도 공통 형식으로. 보낸 값(input)은 되돌려 주지 않는다 — 개인정보·큰 본문이 응답으로 새지 않게,
+        # 그리고 NaN 같은 값이 응답 직렬화에서 500 이 되지 않게
+        return JSONResponse(
+            {"code": "validation_error", "message": _validation_message(e)}, status_code=422
         )
 
     @app.exception_handler(Exception)

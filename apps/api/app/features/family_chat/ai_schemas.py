@@ -33,7 +33,7 @@ class RangeIn(BaseModel):
     """분석할 범위. after_id 를 주면 그 뒤의 대화, 아니면 최근 limit 개(둘 다 주면 after_id 뒤의 최근 limit 개)."""
 
     limit: int = Field(default=100, ge=1, le=200)
-    after_id: int = Field(default=0, ge=0)
+    after_id: int = Field(default=0, ge=0, le=2**31 - 1)
     # 1:1 방 id. 있으면 그 1:1 방 대화만 분석한다(참가자 본인이고 상대가 아직 가족일 때만). 없으면 가족 전체방.
     room_id: str | None = Field(default=None, max_length=32)
 

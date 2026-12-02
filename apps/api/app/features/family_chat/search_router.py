@@ -24,7 +24,9 @@ def search_messages(
         None, max_length=32, description="이 방만 검색. 없으면 접근 가능한 모든 방"
     ),
     limit: int = Query(20, ge=1, le=50),
-    before_id: int | None = Query(None, ge=1, description="이 id 보다 오래된 결과(다음 쪽)"),
+    before_id: int | None = Query(
+        None, ge=1, le=2**31 - 1, description="이 id 보다 오래된 결과(다음 쪽)"
+    ),
     user: User = Depends(current_user),
     group_id: str = Depends(current_group_id),
     db: Session = Depends(get_db),

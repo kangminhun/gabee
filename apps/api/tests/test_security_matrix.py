@@ -2557,15 +2557,14 @@ def test_429_uses_common_format(api, fake, world):
     _assert_clean_error(r)
 
 
-_DEFECT_test_validation_errors_use_common_format = "[낮음] 검증 오류(422)가 공통 오류 형식({code,message})이 아니라 FastAPI 기본 {detail:[...]} 이고, 각 항목에 입력값(input)이 되돌아온다. CLAUDE.md 는 '에러 응답은 app/shared/errors.py 공통 형식만'이라고 정한다. 권장: RequestValidationError 핸들러를 register_error_handlers 에 추가(입력값은 싣지 않기)."
-
-
 def test_validation_errors_use_common_format(api, world):
+    """검증 오류(422)도 공통 형식이고, 보낸 값은 응답에 되돌아오지 않는다."""
     r = api.post("/family-chat/messages", json={"text": ""}, headers=world.a.owner.headers)
     assert r.status_code == 422
-    known_defect(
-        set(r.json()) == {"code", "message"}, _DEFECT_test_validation_errors_use_common_format
-    )
+    assert set(r.json()) == {"code", "message"} and r.json()["code"] == "validation_error"
+    secret = "돌려주면-안-되는-값-7731"
+    r = api.post("/family-chat/pins", json={"message_id": secret}, headers=world.a.owner.headers)
+    assert r.status_code == 422 and secret not in r.text
 
 
 BIG = "가" * 200_000
@@ -2598,16 +2597,17 @@ KNOWN_500 = [
 ]
 
 
-_DEFECT_test_known_integer_overflow_inputs_return_500 = "[중간] 정수 범위 검증 누락으로 500: 쿼리·본문의 정수에 상한(le)이 없는 필드(/family-chat/messages after_id·around_id·before_id, /family-chat/pins message_id, /billing/expenses amount 등)에 2**63 이상을 보내면 DB 드라이버가 OverflowError/DataError 를 내 500 이 된다(스택은 응답에 없음). 또 본문에 NaN 이 오면 검증 오류 응답(입력값 되돌림) 직렬화에서 500. 권장: 해당 Field 에 le 지정 + RequestValidationError 핸들러에서 input 제거."
-
-
 @pytest.mark.parametrize("name,method,path,kwargs", KNOWN_500, ids=[c[0] for c in KNOWN_500])
-def test_known_integer_overflow_inputs_return_500(api, fake, world, name, method, path, kwargs):
+def test_integer_overflow_and_nan_inputs_are_rejected_with_422(
+    api, fake, world, name, method, path, kwargs
+):
+    """범위를 넘는 정수·NaN 은 500 이 아니라 422(공통 형식). 예전에는 DB 드라이버 오류·응답 직렬화 오류로 500 이었다."""
     kwargs = dict(kwargs)
     headers = dict(world.a.owner.headers)
     headers.update(kwargs.pop("headers", {}))
     r = api.request(method, path, headers=headers, **kwargs)
-    known_defect(r.status_code < 500, _DEFECT_test_known_integer_overflow_inputs_return_500)
+    assert r.status_code == 422, (name, r.status_code, r.text[:200])
+    assert r.json()["code"] == "validation_error"
 
 
 @pytest.mark.parametrize(
@@ -2746,9 +2746,6 @@ def test_unhandled_exception_returns_generic_500_without_traceback(api, monkeypa
         assert pat not in r.text
 
 
-_DEFECT_test_cors_does_not_allow_arbitrary_origins_by_default = "[낮음/환경 의존] 기본 CORS_ORIGINS 가 '*'(config.py)라 .env 에 따로 지정하지 않은 서버는 모든 출처를 허용한다. 인증이 쿠키가 아니라 헤더 토큰이라 위험은 낮지만 운영에서는 앱·웹 출처만 지정해야 한다. 권장: .env.example 에 CORS_ORIGINS 를 명시하고 운영 값 확인."
-
-
 def test_cors_does_not_allow_arbitrary_origins_by_default(api):
     """CORS 허용 출처는 설정값(cors_origins)만. 임의 출처의 사전 요청에는 허용 헤더가 없어야 한다."""
     r = api.options(
@@ -2757,11 +2754,9 @@ def test_cors_does_not_allow_arbitrary_origins_by_default(api):
     )
     allowed = r.headers.get("access-control-allow-origin")
     assert r.status_code < 500
-    known_defect(
-        allowed not in ("*", "https://evil.example"),
-        _DEFECT_test_cors_does_not_allow_arbitrary_origins_by_default,
-        strict=False,
-    )
+    if "*" in settings.cors_origins:
+        pytest.skip("이 PC 의 .env 가 CORS_ORIGINS=* 로 열어 두었다(기본값 시험은 건너뛴다)")
+    assert allowed not in ("*", "https://evil.example")
 
 
 def test_openapi_and_docs_are_public_observation(api):

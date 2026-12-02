@@ -1461,7 +1461,7 @@
           "family-group"
         ],
         "summary": "Signup",
-        "description": "이름·역할로 가입하고 토큰을 받는다(토큰 없이 부를 수 있는 유일한 경로).",
+        "description": "이름·역할로 가입하고 토큰을 받는다(토큰 없이 부를 수 있다). ALLOW_ANONYMOUS_SIGNUP=false 면 403, IP별 가입 제한이 있다.",
         "operationId": "signup_family_group_users_post",
         "requestBody": {
           "content": {
@@ -1503,7 +1503,7 @@
           "family-group"
         ],
         "summary": "Signup Account",
-        "description": "아이디·비밀번호·이메일로 회원가입한다(토큰 없이 부를 수 있다). 로그인은 별도 단계.",
+        "description": "아이디·비밀번호·이메일로 회원가입한다(토큰 없이 부를 수 있다, IP별 가입 제한). 로그인은 별도 단계.",
         "operationId": "signup_account_family_group_auth_signup_post",
         "requestBody": {
           "content": {
@@ -2648,6 +2648,7 @@
               "anyOf": [
                 {
                   "type": "integer",
+                  "maximum": 2147483647,
                   "minimum": 1
                 },
                 {
@@ -3487,6 +3488,7 @@
               "anyOf": [
                 {
                   "type": "integer",
+                  "maximum": 2147483647,
                   "minimum": 1
                 },
                 {
@@ -3933,6 +3935,7 @@
               "anyOf": [
                 {
                   "type": "integer",
+                  "maximum": 2147483647,
                   "minimum": 1
                 },
                 {
@@ -4378,6 +4381,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "title": "Message Id"
             }
           },
@@ -4470,6 +4474,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "title": "Message Id"
             }
           },
@@ -4564,6 +4569,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "title": "Message Id"
             }
           },
@@ -5763,6 +5769,7 @@
             "required": false,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "minimum": 0,
               "default": 0,
               "title": "After Id"
@@ -5806,6 +5813,7 @@
               "anyOf": [
                 {
                   "type": "integer",
+                  "maximum": 2147483647,
                   "minimum": 1
                 },
                 {
@@ -5823,6 +5831,7 @@
               "anyOf": [
                 {
                   "type": "integer",
+                  "maximum": 2147483647,
                   "minimum": 1
                 },
                 {
@@ -6099,6 +6108,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "title": "Message Id"
             }
           },
@@ -6201,6 +6211,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "title": "Message Id"
             }
           },
@@ -6295,6 +6306,7 @@
             "required": true,
             "schema": {
               "type": "integer",
+              "maximum": 2147483647,
               "title": "Message Id"
             }
           },
@@ -25256,6 +25268,7 @@
           },
           "amount": {
             "type": "integer",
+            "maximum": 2147483647.0,
             "exclusiveMinimum": 0.0,
             "title": "Amount"
           },
@@ -25383,6 +25396,7 @@
             "anyOf": [
               {
                 "type": "integer",
+                "maximum": 2147483647.0,
                 "exclusiveMinimum": 0.0
               },
               {
@@ -28840,6 +28854,7 @@
           },
           "amount": {
             "type": "integer",
+            "maximum": 2147483647.0,
             "exclusiveMinimum": 0.0,
             "title": "Amount"
           }
@@ -29281,6 +29296,7 @@
           },
           "message_id": {
             "type": "integer",
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Message Id"
           }
@@ -31710,6 +31726,7 @@
           },
           "after_id": {
             "type": "integer",
+            "maximum": 2147483647.0,
             "minimum": 0.0,
             "title": "After Id",
             "default": 0

@@ -1,6 +1,8 @@
 """고정 메시지(공지) 엔드포인트. family_chat 라우터에 포함되어 /family-chat/pins 아래로 열린다. AI 를 부르지 않는다."""
 
-from fastapi import APIRouter, Depends, Query, Response
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query, Response
 from sqlalchemy.orm import Session
 
 from app.features.family_group.models import User
@@ -41,7 +43,7 @@ def pin_message(
 
 @router.put("/{message_id}/hide", response_model=PinItem)
 def hide_pin(
-    message_id: int,
+    message_id: Annotated[int, Path(le=2**31 - 1)],  # DB 컬럼이 32비트 정수
     room_id: str | None = ROOM_ID,
     user: User = Depends(current_user),
     group_id: str = Depends(current_group_id),
@@ -53,7 +55,7 @@ def hide_pin(
 
 @router.delete("/{message_id}/hide", response_model=PinItem)
 def show_pin(
-    message_id: int,
+    message_id: Annotated[int, Path(le=2**31 - 1)],  # DB 컬럼이 32비트 정수
     room_id: str | None = ROOM_ID,
     user: User = Depends(current_user),
     group_id: str = Depends(current_group_id),
@@ -65,7 +67,7 @@ def show_pin(
 
 @router.delete("/{message_id}", status_code=204)
 def unpin_message(
-    message_id: int,
+    message_id: Annotated[int, Path(le=2**31 - 1)],  # DB 컬럼이 32비트 정수
     room_id: str | None = ROOM_ID,
     user: User = Depends(current_user),
     group_id: str = Depends(current_group_id),

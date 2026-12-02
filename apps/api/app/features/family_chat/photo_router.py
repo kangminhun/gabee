@@ -42,7 +42,7 @@ def family_timeline(
 @router.get("/photos/checks/mine", response_model=PhotoChecksOut)
 def my_photo_checks(
     limit: int = Query(30, ge=1, le=50),
-    before: int | None = Query(None, ge=1),
+    before: int | None = Query(None, ge=1, le=2**31 - 1),
     kind: Literal["review", "excluded"] = Query("review"),
     user: User = Depends(current_user),
     group_id: str = Depends(current_group_id),
