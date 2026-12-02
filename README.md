@@ -33,8 +33,6 @@ docker compose run --rm api alembic upgrade head   # 스키마 적용(최초 1�
 docker compose up -d --build api              # API 기동 → http://localhost:8000/docs
 ```
 
-DB 는 `pgvector/pgvector:pg16` 이미지를 쓰고, `127.0.0.1` 에만 포트를 연다(외부 공개 안 함). **스키마(테이블 생성·변경)는 Alembic 이 전담하고, API 는 서버 시작 시 스키마를 바꾸지 않는다.** 마이그레이션이 덜 된 DB 에서도 서버는 시작하되, 그 스키마가 필요한 기능의 API 만 `503`(`schema_not_ready`)을 돌려준다(아래 오류 항목, `GET /health/db`). 개인 DB 는 `db` → `alembic upgrade head` → `api` 순서로 맞춰 두면 전부 열린다.
-
 pgvector 설치 확인 (PowerShell, `.env` 의 값을 그대로 쓴다):
 
 ```powershell
@@ -100,9 +98,9 @@ SQLite 테스트(`pytest`)와 PostgreSQL/Alembic 경로는 서로 분리되어 �
 
 | 환경 | 주소 | 용도 | 쓰는 계정 |
 |---|---|---|---|
-| **개인 로컬 Docker DB** | `127.0.0.1:5433`(`docker-compose.yml`, 위 절 참고) | **각자의 개발·마이그레이션 작성·실험(기본 환경)** | `.env`의 `POSTGRES_USER`(기본 `postgres`) |
-| **팀 공용 DB** | `192.168.0.44:5432`, DB 이름 `gabee` | **통합 확인용**(병합된 `main` 을 모아 보는 곳) | 일반 실행: `gabee_app` / 마이그레이션: 통합 때 DB 담당자가 Pull Agent 를 수동 실행(`gabee_migrator`, 사람이 `alembic` 을 직접 실행하지 않음) |
-| 기존 MVP DB | `192.168.0.44:5432`, DB 이름 `family-secretary` | 레거시, **절대 건드리지 않는다** | (해당 없음 — 접근하지 않음) |
+| **개인 로컬 Docker DB** | `****`(`docker-compose.yml`, 위 절 참고) | **각자의 개발·마이그레이션 작성·실험(기본 환경)** | `.env`의 `POSTGRES_USER`(기본 `postgres`) |
+| **팀 공용 DB** | `****`, DB 이름 `gabee` | **통합 확인용**(병합된 `main` 을 모아 보는 곳) | 일반 실행: `gabee_app` / 마이그레이션: 통합 때 DB 담당자가 Pull Agent 를 수동 실행(`gabee_migrator`, 사람이 `alembic` 을 직접 실행하지 않음) |
+| 기존 MVP DB | `****`, DB 이름 `family-secretary` | 레거시, **절대 건드리지 않는다** | (해당 없음 — 접근하지 않음) |
 
 팀 공용 DB와 기존 MVP DB는 **같은 PostgreSQL 서버(같은 PC)에서 database 단위로만 분리**되어 있다 — 서로 다른 서버가 아니다. 공용 `gabee` DB 작업이 `family-secretary` DB의 데이터를 직접 바꾸지는 않지만, 같은 서버 프로세스를 쓰므로 서버 자체를 재시작·종료하거나 디스크를 가득 채우는 등의 작업은 두 DB 모두에 영향을 줄 수 있다 — 그런 작업은 하지 않는다.
 
